@@ -117,19 +117,19 @@ components.html("""
 <script>
 (function() {
   const ICON_MAP = {
-    'keyboard_double_arrow_left':  '❮',
-    'keyboard_double_arrow_right': '❯',
-    'keyboard_double_arrow_up':    '',
-    'keyboard_double_arrow_down':  '',
-    'chevron_left':                '❮',
-    'chevron_right':               '❯',
-    'close':                       '✖',
-    'menu':                        '☰',
-    'expand_more':                 '',
-    'info':                        '',
-    'contrast':                    '',
-    'light_mode':                  '',
-    'dark_mode':                   '',
+    'keyboard_double_arrow_left':  '\ueac3',
+    'keyboard_double_arrow_right': '\ueac9',
+    'keyboard_double_arrow_up':    '\ueacf',
+    'keyboard_double_arrow_down':  '\uead0',
+    'chevron_left':                '\ue5cb',
+    'chevron_right':               '\ue5cc',
+    'close':                       '\ue5cd',
+    'menu':                        '\ue5d2',
+    'expand_more':                 '\ue5cf',
+    'info':                        '\ue88e',
+    'contrast':                    '\ueb37',
+    'light_mode':                  '\ue518',
+    'dark_mode':                   '\ue51c',
   };
 
   function fixIcons(root) {
@@ -137,11 +137,6 @@ components.html("""
       const text = el.textContent.trim();
       if (ICON_MAP[text]) {
         el.textContent = ICON_MAP[text];
-        if (['❮', '❯', '✖', '☰'].includes(ICON_MAP[text])) {
-             el.style.fontFamily = "sans-serif";
-             el.style.fontWeight = "bold";
-             el.style.fontSize = "1.2rem";
-        }
       }
     });
   }
