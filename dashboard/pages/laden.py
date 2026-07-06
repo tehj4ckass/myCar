@@ -8,6 +8,8 @@ from plotly.subplots import make_subplots
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
+from components.ui import card
+
 DB_PATH = "/data/id3_data.db"
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
 BATTERY_KWH = 58
@@ -214,16 +216,6 @@ def detect_sessions():
 
     sessions.sort(key=lambda s: s["start"])
     return sessions
-
-
-def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
-    return f"""
-    <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
-        {sub_html}
-    </div>"""
 
 
 # ── Header ────────────────────────────────────────────────────────────────────

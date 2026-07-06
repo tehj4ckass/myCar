@@ -8,6 +8,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
+from components.ui import card
+
 DB_PATH = "/data/id3_data.db"
 VIN         = os.environ.get("VIN", "YOUR_VIN_HERE")
 BATTERY_KWH = 58
@@ -185,16 +187,6 @@ def val(v, fmt=None, fallback="—"):
         return fmt(v) if fmt else v
     except Exception:
         return fallback
-
-
-def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
-    return f"""
-    <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
-        {sub_html}
-    </div>"""
 
 
 def gauge_card(label, pct, sub=""):
