@@ -36,7 +36,7 @@ services:
   vwcarnet:
     build: ./vwcarnet
     container_name: id3_vwcarnet
-    restart: "no"   # disabled: VW blocked hybrid flow ~June 10 2026; re-enable when library has a fix
+    restart: unless-stopped
     depends_on:
       - mosquitto
     environment:
