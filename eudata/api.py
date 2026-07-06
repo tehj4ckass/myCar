@@ -5,6 +5,7 @@ All HA dependencies removed; constants are inlined.
 """
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import logging
@@ -326,7 +327,10 @@ class EudaApiClient:
                     raw = await resp.read()
         except aiohttp.ClientError as err:
             raise ApiError(f"Connection error downloading {name}: {err}") from err
-        return _unzip_json(raw, name)
+
+        # Offload blocking zip extraction and JSON parsing to a thread
+        # to avoid blocking the event loop
+        return await asyncio.to_thread(_unzip_json, raw, name)
 
 
 def _unzip_json(raw: bytes, name: str) -> dict:
