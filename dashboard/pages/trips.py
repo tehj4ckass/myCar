@@ -64,6 +64,7 @@ hr { border-color: rgba(255,255,255,0.07) !important; }
 st_autorefresh(interval=300_000, key="trips_refresh")
 
 
+@st.cache_data(ttl=2)
 def get_positions() -> pd.DataFrame:
     conn = get_conn()
     lat_rows = conn.execute(
@@ -123,6 +124,7 @@ import bisect
 from collections import defaultdict
 
 
+@st.cache_data(ttl=2)
 def detect_trips():
     conn = get_conn()
     # Fetch all trip boundaries

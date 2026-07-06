@@ -245,13 +245,20 @@ def monthly_stats(n: int = 6) -> list:
         ORDER BY timestamp ASC
     """, (VIN,)).fetchall()
 
+    import bisect
+    soc_rows = conn.execute(
+        "SELECT timestamp, CAST(payload AS REAL) FROM messages "
+        "WHERE topic LIKE '%drives/primary/level' AND payload != '' "
+        "ORDER BY timestamp ASC"
+    ).fetchall()
+    soc_tss = [r[0] for r in soc_rows]
+    soc_vals = [r[1] for r in soc_rows]
+
     def _soc_at(t):
-        r = conn.execute(
-            "SELECT CAST(payload AS REAL) FROM messages "
-            "WHERE topic LIKE '%drives/primary/level' AND payload != '' "
-            "AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1", (t,)
-        ).fetchone()
-        return r[0] if r and r[0] else None
+        idx = bisect.bisect_right(soc_tss, t)
+        if idx > 0:
+            return soc_vals[idx - 1]
+        return None
 
     trips_by_month: dict = {}
     drive_energy_by_month: dict = {}

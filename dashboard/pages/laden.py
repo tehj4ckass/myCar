@@ -82,6 +82,7 @@ hr { border-color: rgba(255,255,255,0.07) !important; }
 st_autorefresh(interval=300_000, key="laden_refresh")
 
 
+@st.cache_data(ttl=2)
 def history(suffix, limit=2000):
     rows = get_conn().execute(
         "SELECT timestamp, payload FROM messages WHERE topic LIKE ? ORDER BY id ASC LIMIT ?",
@@ -158,6 +159,7 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
     }
 
 
+@st.cache_data(ttl=2)
 def detect_sessions():
     conn = get_conn()
 
