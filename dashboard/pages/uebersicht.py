@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import bisect
 import statistics
 from datetime import datetime, timezone
 
@@ -8,7 +9,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
-DB_PATH = "/data/id3_data.db"
+DB_PATH = os.environ.get("ID3_DB_PATH", "/data/id3_data.db")
 VIN         = os.environ.get("VIN", "YOUR_VIN_HERE")
 BATTERY_KWH = 58
 COST_AC     = 0.25
@@ -260,13 +261,23 @@ def monthly_stats(n: int = 6) -> list:
         ORDER BY timestamp ASC
     """, (VIN,)).fetchall()
 
+    # Performance optimization: pre-fetch all SOC data to memory
+    # to avoid the N+1 query problem during the loop. We use bisect
+    # to perform binary search in O(log N) for the nearest timestamp.
+    soc_rows = conn.execute("""
+        SELECT timestamp, CAST(payload AS REAL)
+        FROM messages
+        WHERE topic LIKE '%drives/primary/level' AND payload != ''
+        ORDER BY timestamp ASC
+    """).fetchall()
+    soc_timestamps = [r[0] for r in soc_rows]
+    soc_values = [r[1] for r in soc_rows]
+
     def _soc_at(t):
-        r = conn.execute(
-            "SELECT CAST(payload AS REAL) FROM messages "
-            "WHERE topic LIKE '%drives/primary/level' AND payload != '' "
-            "AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1", (t,)
-        ).fetchone()
-        return r[0] if r and r[0] else None
+        idx = bisect.bisect_right(soc_timestamps, t) - 1
+        if idx >= 0:
+            return soc_values[idx]
+        return None
 
     trips_by_month: dict = {}
     drive_energy_by_month: dict = {}
