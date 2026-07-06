@@ -6,9 +6,10 @@ from datetime import datetime, timezone
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+from db import get_conn
 from streamlit_autorefresh import st_autorefresh
 
-DB_PATH = "/data/id3_data.db"
+
 VIN         = os.environ.get("VIN", "YOUR_VIN_HERE")
 BATTERY_KWH = 58
 COST_AC     = 0.25
@@ -162,9 +163,6 @@ hr { border-color: rgba(255,255,255,0.07) !important; }
 st_autorefresh(interval=300_000, key="auto_refresh")
 
 
-@st.cache_resource
-def get_conn():
-    return sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, check_same_thread=False)
 
 
 def latest(topic_suffix: str):
