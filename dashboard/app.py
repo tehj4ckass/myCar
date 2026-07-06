@@ -15,6 +15,12 @@ with open("/app/vw_id3_Mangangrau_Metallic_Schwarz.webp", "rb") as _f:
 # Global sidebar styling injected once here
 st.markdown("""
 <style>
+@import url('https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@24,400,0,0');
+
+/* Fix Material Symbols icons by providing a font with a ligature table */
+[data-testid="stIconMaterial"] {
+    font-family: 'Material Symbols Rounded' !important;
+}
 [data-testid="stSidebarCollapseButton"],
 [data-testid="stSidebarCollapsedControl"],
 [data-testid="collapsedControl"] {
@@ -110,51 +116,6 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Fix Material Symbols icons: the bundled font has no ligature table,
-# so icon names render as plain text. Replace them with the correct Unicode
-# Private Use Area codepoints via MutationObserver.
-components.html("""
-<script>
-(function() {
-  const ICON_MAP = {
-    'keyboard_double_arrow_left':  '❮',
-    'keyboard_double_arrow_right': '❯',
-    'keyboard_double_arrow_up':    '',
-    'keyboard_double_arrow_down':  '',
-    'chevron_left':                '❮',
-    'chevron_right':               '❯',
-    'close':                       '✖',
-    'menu':                        '☰',
-    'expand_more':                 '',
-    'info':                        '',
-    'contrast':                    '',
-    'light_mode':                  '',
-    'dark_mode':                   '',
-  };
-
-  function fixIcons(root) {
-    root.querySelectorAll('[data-testid="stIconMaterial"]').forEach(el => {
-      const text = el.textContent.trim();
-      if (ICON_MAP[text]) {
-        el.textContent = ICON_MAP[text];
-        if (['❮', '❯', '✖', '☰'].includes(ICON_MAP[text])) {
-             el.style.fontFamily = "sans-serif";
-             el.style.fontWeight = "bold";
-             el.style.fontSize = "1.2rem";
-        }
-      }
-    });
-  }
-
-  // Fix icons already in DOM
-  fixIcons(window.parent.document);
-
-  // Watch for new icons added by React
-  const observer = new MutationObserver(() => fixIcons(window.parent.document));
-  observer.observe(window.parent.document.body, { childList: true, subtree: true });
-})();
-</script>
-""", height=0)
 
 st.sidebar.markdown(
     f'<a href="/" target="_self" class="sidebar-header-link">'
