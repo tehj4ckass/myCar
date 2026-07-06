@@ -7,7 +7,8 @@ import plotly.graph_objects as go
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
-DB_PATH = "/data/id3_data.db"
+from db import DB_PATH, get_conn, latest
+
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
 BATTERY_KWH = 58
 
@@ -61,19 +62,6 @@ hr { border-color: rgba(255,255,255,0.07) !important; }
 """, unsafe_allow_html=True)
 
 st_autorefresh(interval=300_000, key="trips_refresh")
-
-
-@st.cache_resource
-def get_conn():
-    return sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, check_same_thread=False)
-
-
-def latest(suffix):
-    row = get_conn().execute(
-        "SELECT payload, timestamp FROM messages WHERE topic LIKE ? ORDER BY timestamp DESC LIMIT 1",
-        (f"%{suffix}",),
-    ).fetchone()
-    return (row[0], row[1]) if row else (None, None)
 
 
 def get_positions() -> pd.DataFrame:
