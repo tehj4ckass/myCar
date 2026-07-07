@@ -2,3 +2,7 @@
 **Vulnerability:** SQL injection vulnerability by using f-string interpolation directly in the WHERE clause (e.g., `WHERE topic LIKE '%{VIN}/state'`). This exposes the database to injection attacks if the `VIN` variable or other interpolated strings are attacker-controlled.
 **Learning:** Even internal variables or environment variables like `VIN` should be treated as untrusted and parameterized to ensure robust security practices and prevent potential SQL injection vectors if sources change. When working with `LIKE` clauses in SQLite, use string concatenation (e.g., `'%' || ? || '/state'`) rather than f-strings to securely bind parameters.
 **Prevention:** Never use f-strings or direct concatenation for variables in SQL queries. Always use parameterized queries (e.g., `?` in SQLite) and handle string construction for `LIKE` clauses using database-native concatenation (e.g., `||`).
+## 2026-07-07 - SQL Injection via Environment Variable
+**Vulnerability:** The VIN environment variable was interpolated directly into a SQL string (`f"SELECT ... WHERE topic = 'carconnectivity/0/garage/{VIN}/position/latitude'"`), which could lead to SQL injection if VIN contains malicious data.
+**Learning:** Environment variables and configuration values must be treated as untrusted user input, especially when used in database queries.
+**Prevention:** Always use parameterized SQL queries (`?`) with string concatenation in SQLite (e.g., `'carconnectivity/0/garage/' || ? || '/position/latitude'`) even for environment variables or configuration values.

@@ -67,12 +67,12 @@ st_autorefresh(interval=300_000, key="trips_refresh")
 def get_positions() -> pd.DataFrame:
     conn = get_conn()
     lat_rows = conn.execute(
-        f"SELECT timestamp, payload FROM messages "
-        f"WHERE topic = 'carconnectivity/0/garage/{VIN}/position/latitude' ORDER BY id"
+        "SELECT timestamp, payload FROM messages "
+        "WHERE topic = 'carconnectivity/0/garage/' || ? || '/position/latitude' ORDER BY id", (VIN,)
     ).fetchall()
     lon_rows = conn.execute(
-        f"SELECT timestamp, payload FROM messages "
-        f"WHERE topic = 'carconnectivity/0/garage/{VIN}/position/longitude' ORDER BY id"
+        "SELECT timestamp, payload FROM messages "
+        "WHERE topic = 'carconnectivity/0/garage/' || ? || '/position/longitude' ORDER BY id", (VIN,)
     ).fetchall()
     if not lat_rows or not lon_rows:
         return pd.DataFrame()
