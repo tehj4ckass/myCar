@@ -234,7 +234,7 @@ with h1:
     )
 with h2:
     st.write("")
-    if st.button("↺"):
+    if st.button("↺", help="Daten aktualisieren"):
         # Drop the ttl=300 caches so a manual refresh genuinely refetches
         # instead of re-rendering the same cached data.
         st.cache_data.clear()
