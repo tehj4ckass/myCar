@@ -50,7 +50,9 @@ def on_message(client, userdata, msg):
         if len(last_payloads) > MAX_CACHE_SIZE:
             last_payloads.popitem(last=False)
 
-        timestamp = datetime.datetime.now().isoformat()
+        # Store naive UTC so timestamps stay consistent regardless of the
+        # container's TZ setting. The dashboard interprets these as UTC.
+        timestamp = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None).isoformat()
         db_conn.execute(
             "INSERT INTO messages (timestamp, topic, payload) VALUES (?, ?, ?)",
             (timestamp, topic, payload)

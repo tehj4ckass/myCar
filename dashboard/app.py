@@ -133,6 +133,6 @@ st.sidebar.markdown(
 pg = st.navigation([
     st.Page("pages/uebersicht.py",  title="Übersicht",     icon="🏠", default=True),
     st.Page("pages/laden.py",       title="Ladevorgänge",  icon="🔌"),
-    st.Page("pages/trips.py",       title="Trips",         icon="🗺️"),
+    st.Page("pages/trips.py",       title="Fahrleistung",  icon="🛣️"),
 ])
 pg.run()

@@ -1,19 +1,22 @@
+import html
 import os
-import sqlite3
-import statistics
 from datetime import datetime, timezone
 
+import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
-from db import DB_PATH, get_conn, latest
+from db import get_conn, latest
 
 VIN         = os.environ.get("VIN", "YOUR_VIN_HERE")
 BATTERY_KWH = 58
 COST_AC     = 0.25
 COST_DC     = 0.60
+# Usable capacity drops ~0.3 %/°C below 25 °C (temporary, not degradation) —
+# used to normalize per-session SoH estimates to a 25 °C reference.
+TEMP_COEFF  = 0.003
 
 MONTHS_DE = {
     1: "Januar", 2: "Februar", 3: "März",     4: "April",
@@ -223,66 +226,21 @@ def format_month(m: str) -> str:
 
 
 @st.cache_data(ttl=300)
-def monthly_stats(n: int = 6) -> list:
+def charge_sessions() -> list:
+    """One record per completed charging session (SOC gained > 0).
+
+    A SoH capacity estimate (energy ∫P·dt ÷ ΔSOC) is only attempted when the
+    session is long enough (ΔSOC ≥ 20) and has ≥ 3 power readings. ``soh_adj``
+    additionally normalizes the estimate to 25 °C battery temperature, since a
+    cold pack temporarily reads low without being degraded.
+    """
     conn = get_conn()
-
-    # km driven per month: MAX(odometer) – MIN(odometer)
-    odo_rows = conn.execute("""
-        SELECT strftime('%Y-%m', timestamp) AS month,
-               MIN(CAST(payload AS REAL))   AS first_odo,
-               MAX(CAST(payload AS REAL))   AS last_odo
-        FROM messages
-        WHERE topic LIKE '%/odometer' AND CAST(payload AS REAL) > 0
-        GROUP BY month ORDER BY month DESC LIMIT ?
-    """, (n,)).fetchall()
-    km_by_month = {r[0]: max(0.0, (r[2] or 0) - (r[1] or 0)) for r in odo_rows}
-
-    # Trip count + driving energy per month (state transitions + SOC at trip boundaries)
-    DRIVING_STATES_LOWER = {"driving", "ignition_on"}
-    state_rows = conn.execute("""
-        SELECT timestamp, strftime('%Y-%m', timestamp) AS month, payload
-        FROM messages WHERE topic LIKE '%' || ? || '/state'
-        ORDER BY timestamp ASC
-    """, (VIN,)).fetchall()
-
-    def _soc_at(t):
-        r = conn.execute(
-            "SELECT CAST(payload AS REAL) FROM messages "
-            "WHERE topic LIKE '%drives/primary/level' AND payload != '' "
-            "AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1", (t,)
-        ).fetchone()
-        return r[0] if r and r[0] else None
-
-    trips_by_month: dict = {}
-    drive_energy_by_month: dict = {}
-    prev_state = None
-    trip_start_ts = None
-    trip_month = None
-    for ts_str, month, raw_state in state_rows:
-        state = (raw_state or "").lower().strip()
-        if not state:
-            continue
-        if prev_state in (None, "parked", "charging") and state in DRIVING_STATES_LOWER:
-            trip_start_ts = ts_str
-            trip_month    = month
-        elif prev_state in DRIVING_STATES_LOWER and state in ("parked", "charging") and trip_start_ts:
-            trips_by_month[month] = trips_by_month.get(month, 0) + 1
-            soc_s = _soc_at(trip_start_ts)
-            soc_e = _soc_at(ts_str)
-            if soc_s and soc_e and soc_s > soc_e:
-                m = trip_month or month
-                drive_energy_by_month[m] = (
-                    drive_energy_by_month.get(m, 0) + (soc_s - soc_e) * BATTERY_KWH / 100
-                )
-            trip_start_ts = None
-        prev_state = state
-
-    # Charging sessions: energy, cost, SoH estimates
-    charge_rows = conn.execute("""
+    rows = conn.execute("""
         SELECT timestamp, topic, payload FROM messages
         WHERE topic LIKE '%charging/state'
            OR topic LIKE '%charging/power'
            OR topic LIKE '%drives/primary/level'
+           OR topic LIKE '%battery/temperature%'
         ORDER BY timestamp ASC
     """).fetchall()
 
@@ -291,68 +249,75 @@ def monthly_stats(n: int = 6) -> list:
         "charge_state_charging", "charge_state_charging_hv_battery",
         "charge_state_conservation_charging", "charge_state_conserving",
     )
-    energy_by_month: dict = {}
-    cost_by_month:   dict = {}
-    soh_samples:     dict = {}
+    sessions: list = []
 
     session_start     = None
     session_start_soc = None
     last_soc          = None
+    last_temp         = None
     power_pts:        list = []
+    temp_pts:         list = []
     prev              = None
 
-    for ts_str, topic, payload in charge_rows:
+    for ts_str, topic, payload in rows:
         if "charging/state" in topic:
             state = (payload or "").strip().lower()
             if prev not in ACTIVE and state in ACTIVE:
                 session_start     = ts_str
                 session_start_soc = last_soc
                 power_pts         = []
+                temp_pts          = [last_temp] if last_temp is not None else []
             elif prev in ACTIVE and state not in ACTIVE and session_start:
                 if session_start_soc is not None and last_soc is not None:
                     delta = last_soc - session_start_soc
                     if delta > 0:
-                        month  = ts_str[:7]
-                        energy = delta * BATTERY_KWH / 100
-                        
-                        max_p = max((p for _, p in power_pts), default=0)
-                        rate  = COST_DC if max_p > 11.0 else COST_AC
-                        cost  = energy * rate
-                        
-                        energy_by_month[month] = energy_by_month.get(month, 0) + energy
-                        cost_by_month[month]   = cost_by_month.get(month, 0) + cost
+                        max_p = max((p for _, p in power_pts), default=0.0)
+                        temp  = sum(temp_pts) / len(temp_pts) if temp_pts else None
 
+                        soh_raw = soh_adj = None
                         # SoH estimate: need ≥3 power readings for reliable energy calc
                         if delta >= 20 and len(power_pts) >= 3:
                             try:
-                                s_dt  = pd.to_datetime(session_start, format="ISO8601", utc=True)
-                                e_dt  = pd.to_datetime(ts_str, format="ISO8601", utc=True)
-                                dur_h = (e_dt - s_dt).total_seconds() / 3600
-                                if dur_h > 0:
-                                    pts = sorted(power_pts, key=lambda x: x[0])
-                                    pts.append((e_dt, 0.0))
-                                    energy_kwh = 0.0
-                                    for i in range(1, len(pts)):
-                                        t0, p0 = pts[i-1]
-                                        t1, _  = pts[i]
-                                        dt_h = (t1 - t0).total_seconds() / 3600.0
-                                        if dt_h > 0:
-                                            energy_kwh += p0 * dt_h
+                                e_dt = pd.to_datetime(ts_str, format="ISO8601", utc=True)
+                                pts  = sorted(power_pts, key=lambda x: x[0])
+                                pts.append((e_dt, 0.0))
+                                energy_kwh = 0.0
+                                for i in range(1, len(pts)):
+                                    t0, p0 = pts[i-1]
+                                    t1, _  = pts[i]
+                                    dt_h = (t1 - t0).total_seconds() / 3600.0
+                                    if dt_h > 0:
+                                        energy_kwh += p0 * dt_h
 
-                                    max_p = max(p for _, p in power_pts)
-                                    eff   = 0.94 if max_p > 11 else 0.88
-                                    cap   = energy_kwh * eff / (delta / 100)
-                                    # cap must be physically plausible (±15% of nominal)
-                                    if BATTERY_KWH * 0.75 < cap < BATTERY_KWH * 1.15:
-                                        soh_samples.setdefault(month, []).append(
-                                            cap / BATTERY_KWH * 100
-                                        )
+                                eff = 0.94 if max_p > 11 else 0.88
+                                cap = energy_kwh * eff / (delta / 100)
+                                # cap must be physically plausible (±15% of nominal)
+                                if BATTERY_KWH * 0.75 < cap < BATTERY_KWH * 1.15:
+                                    soh_raw = cap / BATTERY_KWH * 100
+                                    soh_adj = (
+                                        soh_raw / (1 + TEMP_COEFF * (temp - 25))
+                                        if temp is not None else soh_raw
+                                    )
                             except Exception:
                                 pass
+
+                        sessions.append({
+                            "end":        ts_str,
+                            "month":      ts_str[:7],
+                            "delta_soc":  delta,
+                            "energy_kwh": delta * BATTERY_KWH / 100,
+                            "cost":       delta * BATTERY_KWH / 100
+                                          * (COST_DC if max_p > 11.0 else COST_AC),
+                            "max_power":  max_p,
+                            "temp":       temp,
+                            "soh_raw":    soh_raw,
+                            "soh_adj":    soh_adj,
+                        })
 
                 session_start     = None
                 session_start_soc = None
                 power_pts         = []
+                temp_pts          = []
             prev = state
 
         elif "charging/power" in topic and session_start is not None:
@@ -369,10 +334,52 @@ def monthly_stats(n: int = 6) -> list:
             except Exception:
                 pass
 
+        elif "battery/temperature" in topic:
+            try:
+                t = float(payload)
+                last_temp = t
+                if session_start is not None:
+                    temp_pts.append(t)
+            except Exception:
+                pass
+
+    return sessions
+
+
+@st.cache_data(ttl=300)
+def monthly_stats(n: int = 6) -> list:
+    conn = get_conn()
+
+    # km driven per month: MAX(odometer) – MIN(odometer)
+    odo_rows = conn.execute("""
+        SELECT strftime('%Y-%m', timestamp) AS month,
+               MIN(CAST(payload AS REAL))   AS first_odo,
+               MAX(CAST(payload AS REAL))   AS last_odo
+        FROM messages
+        WHERE topic LIKE '%/odometer' AND CAST(payload AS REAL) > 0
+        GROUP BY month ORDER BY month DESC LIMIT ?
+    """, (n,)).fetchall()
+    km_by_month = {r[0]: max(0.0, (r[2] or 0) - (r[1] or 0)) for r in odo_rows}
+
+    # NOTE: Per-trip counting and drive-energy-from-SOC used to live here, but the
+    # EU Data Act API only reports once per ~15 min and never emits a "driving"
+    # state (see eudata/connector.py) — so trip detection is impossible. Monthly
+    # consumption is instead estimated from charged energy ÷ distance below.
+
+    energy_by_month: dict = {}
+    cost_by_month:   dict = {}
+    soh_samples:     dict = {}
+    for s in charge_sessions():
+        m = s["month"]
+        energy_by_month[m] = energy_by_month.get(m, 0) + s["energy_kwh"]
+        cost_by_month[m]   = cost_by_month.get(m, 0) + s["cost"]
+        if s["soh_adj"] is not None:
+            soh_samples.setdefault(m, []).append(s["soh_adj"])
+
     soh_by_month = {m: sum(v) / len(v) for m, v in soh_samples.items()}
 
     all_months = sorted(
-        set(list(km_by_month) + list(trips_by_month) + list(energy_by_month) + list(drive_energy_by_month)),
+        set(list(km_by_month) + list(energy_by_month)),
         reverse=True,
     )[:n]
 
@@ -380,13 +387,14 @@ def monthly_stats(n: int = 6) -> list:
     for m in all_months:
         km       = km_by_month.get(m, 0)
         kwh      = energy_by_month.get(m, 0)
-        drive_kwh = drive_energy_by_month.get(m, 0)
-        consumption = (drive_kwh / km * 100) if km > 0 and drive_kwh > 0 else None
+        # Consumption estimate: over a full month, energy charged ≈ energy driven,
+        # so charged kWh ÷ distance is a reasonable stand-in now that per-trip SOC
+        # deltas are no longer available.
+        consumption = (kwh / km * 100) if km > 0 and kwh > 0 else None
         soh = soh_by_month.get(m)
         result.append({
             "month":       m,
             "km":          round(km, 0)          if km  > 0   else None,
-            "trips":       trips_by_month.get(m),
             "energy_kwh":  round(kwh, 1)          if kwh > 0   else None,
             "cost":        round(cost_by_month.get(m, 0), 2) if cost_by_month.get(m) else None,
             "consumption": round(consumption, 1)  if consumption else None,
@@ -396,15 +404,17 @@ def monthly_stats(n: int = 6) -> list:
 
 
 # ── Fetch live data ───────────────────────────────────────────────────────────
-name,         _ = latest("/name")
-model,        _ = latest("/model")
-conn_state,   _ = latest("garage/YOUR_VIN_HERE/connection_state")
+# Scope identity/state topics to the configured VIN. A bare "/name" suffix would
+# also match position-location and charging-station name topics, and the
+# connection/state topics must carry the real VIN (not the placeholder).
+name,         _ = latest(f"{VIN}/name")
+model,        _ = latest(f"{VIN}/model")
 last_poll,    _ = latest("last_update")           # last poll attempt (incl. errors)
 api_status, api_status_ts = latest("api_status")  # last connector result: "ok" | "HTTP 5xx" | …
 batt_level, last_data_ts = latest("drives/primary/level")  # last successful fetch
 batt_range,   _ = latest("drives/primary/range")
 odometer,     _ = latest("/odometer")
-vehicle_state,_ = latest("garage/YOUR_VIN_HERE/state")
+vehicle_state,_ = latest(f"{VIN}/state")
 charge_state, _ = latest("charging/state")
 charge_power, _ = latest("charging/power")
 target_lvl,   _ = latest("charging/settings/target_level")
@@ -452,15 +462,46 @@ def _api_status(api_status: str | None, api_status_ts: str | None, last_data_ts:
 
 api_dot, api_label = _api_status(api_status, api_status_ts, last_data_ts)
 
-lvl        = float(batt_level) if batt_level else 0.0
-is_charging = charge_state not in (None, "off", "invalid", "")
+# Data freshness (minutes since last successful fetch). The connector hardcodes
+# connection_state="reachable" on every poll, so it can't be trusted to reflect
+# whether the car is actually reporting — derive "online" from data age instead.
+def _age_minutes(ts: str | None):
+    if not ts:
+        return None
+    try:
+        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt).total_seconds() / 60
+    except Exception:
+        return None
+
+_data_age = _age_minutes(last_data_ts)
+is_online = _data_age is not None and _data_age < 60
+
+try:
+    lvl = float(batt_level) if batt_level else 0.0
+except (ValueError, TypeError):
+    # A malformed level payload must not blank out the whole Übersicht page.
+    lvl = 0.0
+# Only treat genuinely-active charge states as "charging"; states such as
+# "ready_for_charging"/"conservation"/"error" must not light up the pill.
+_ACTIVE_CHARGE_STATES = {
+    "charging", "charge",
+    "charge_state_charging", "charge_state_charging_hv_battery",
+    "charge_state_conservation_charging", "charge_state_conserving",
+}
+is_charging = (charge_state or "").strip().lower() in _ACTIVE_CHARGE_STATES
 
 # ── Header ────────────────────────────────────────────────────────────────────
-vehicle_label = name or "VW ID.3"
-if conn_state == "reachable":
-    pill = '<span class="status-pill pill-green">● Online</span>'
-elif is_charging:
+# Escape values that originate from MQTT payloads (vehicle nickname, raw state)
+# before injecting them into unsafe_allow_html markup, to prevent stored-HTML/JS
+# injection via a crafted MQTT message.
+vehicle_label = html.escape(name) if name else "VW ID.3"
+if is_charging:
     pill = '<span class="status-pill pill-orange">⚡ Lädt</span>'
+elif is_online:
+    pill = '<span class="status-pill pill-green">● Online</span>'
 else:
     pill = '<span class="status-pill pill-gray">○ Offline</span>'
 
@@ -516,7 +557,7 @@ with c_state:
         "charging":     ("⚡ Lädt",        "#ffaa00"),
         "ignition_on":  ("🔑 Zündung an", "#3b82f6"),
     }
-    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {vehicle_state or '—'}", "#9ca3af"))
+    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {html.escape(vehicle_state) if vehicle_state else '—'}", "#9ca3af"))
     st.markdown(card("🚦 Status", s_val, color=s_col), unsafe_allow_html=True)
 
 st.write("")
@@ -579,7 +620,7 @@ if stats:
 
     for tab, s in zip(tabs, stats_asc):
         with tab:
-            c1, c2, c3, c4, c5 = st.columns(5)
+            c1, c2, c3, c4 = st.columns(4)
 
             with c1:
                 st.markdown(
@@ -590,30 +631,23 @@ if stats:
                 )
             with c2:
                 st.markdown(
-                    card("🗺️ Trips",
-                         str(s["trips"]) if s["trips"] else "—",
-                         sub="Fahrten im Monat"),
-                    unsafe_allow_html=True,
-                )
-            with c3:
-                st.markdown(
                     card("💶 Ladekosten",
                          f"{s['cost']:.2f} €" if s["cost"] else "—",
                          sub=f"{s['energy_kwh']:.1f} kWh geladen" if s["energy_kwh"] else "",
                          color="#ffaa00" if s["cost"] else "#f1f5f9"),
                     unsafe_allow_html=True,
                 )
-            with c4:
-                sub_v = f"{s['energy_kwh']:.1f} kWh / {int(s['km']):,} km".replace(",", ".") \
+            with c3:
+                sub_v = f"~{s['energy_kwh']:.1f} kWh / {int(s['km']):,} km".replace(",", ".") \
                         if s["energy_kwh"] and s["km"] else ""
                 st.markdown(
                     card("⚡ Ø Verbrauch",
                          f"{s['consumption']:.1f} kWh/100km" if s["consumption"] else "—",
-                         sub=sub_v,
+                         sub=sub_v or "Geschätzt aus Ladung",
                          color="#3b82f6" if s["consumption"] else "#f1f5f9"),
                     unsafe_allow_html=True,
                 )
-            with c5:
+            with c4:
                 soh_color = (
                     "#4ade80" if (s["soh"] or 0) > 90
                     else "#ffaa00" if (s["soh"] or 0) > 80
@@ -628,50 +662,182 @@ if stats:
                     unsafe_allow_html=True,
                 )
 
-    # ── SoH Trend Chart ───────────────────────────────────────────────────
-    soh_history = [s for s in reversed(stats) if s["soh"] is not None]
-    if len(soh_history) >= 2:
-        st.write("")
-        st.markdown('<div class="section-rule"><span>Batterie-Gesundheit Trend (Seit März 2026)</span></div>', unsafe_allow_html=True)
-        import plotly.express as px
-        df_soh = pd.DataFrame(soh_history)
-        df_soh["Month_Label"] = df_soh["month"].apply(format_month)
-        
-        fig_soh = go.Figure()
-        fig_soh.add_trace(go.Bar(
-            y=df_soh["Month_Label"],
-            x=df_soh["soh"],
-            orientation="h",
-            marker=dict(
-                color="#00cc88",
-                opacity=0.85,
-                line=dict(color="#0e1520", width=1.5)
-            ),
-            text=df_soh["soh"].apply(lambda v: f" <b>{v:.1f}%</b>"),
-            textposition="outside",
-            textfont=dict(color="#00cc88", size=11),
-            hovertemplate="<b>%{y}</b><br>SoH: %{x:.1f}%<extra></extra>",
-            width=0.4
-        ))
-        fig_soh.update_layout(
-            height=120 + len(df_soh) * 45,
-            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-            margin=dict(t=10, b=10, l=10, r=40), font=dict(color="#9ca3af", size=11),
-            xaxis=dict(
-                title="SoH (%)",
-                range=[70, 100],
-                gridcolor="rgba(255,255,255,0.05)",
-                zeroline=False
-            ),
-            yaxis=dict(
-                showgrid=False,
-                autorange="reversed"
-            )
-        )
-        st.plotly_chart(fig_soh, use_container_width=True)
-
 else:
     st.info("Noch keine Monatsdaten vorhanden.")
+
+# ── Batterie-Gesundheit: SoH-Trend & Degradation ──────────────────────────────
+st.write("")
+st.markdown('<div class="section-rule"><span>Batterie-Gesundheit &amp; Degradation</span></div>', unsafe_allow_html=True)
+
+soh_df = pd.DataFrame([s for s in charge_sessions() if s["soh_raw"] is not None])
+
+if len(soh_df) < 3:
+    st.info(
+        "Noch zu wenige auswertbare Ladevorgänge für eine SoH-Analyse — "
+        "benötigt werden mindestens 3 Ladungen mit ≥ 20 % SOC-Hub und "
+        "ausreichend Leistungsmesswerten."
+    )
+else:
+    soh_df["t"] = pd.to_datetime(soh_df["end"], format="ISO8601", utc=True)
+    soh_df = soh_df.sort_values("t").reset_index(drop=True)
+
+    temp_corr = st.toggle(
+        "🌡️ Temperaturkorrektur (Referenz 25 °C)", value=True,
+        help="Kalte Akkus liefern vorübergehend weniger nutzbare Kapazität, ohne "
+             "degradiert zu sein. Die Korrektur rechnet jede Messung auf 25 °C "
+             f"Zelltemperatur um (≈ {TEMP_COEFF * 100:.1f} % pro °C).",
+    )
+    soh_df["soh"] = soh_df["soh_adj"] if temp_corr else soh_df["soh_raw"]
+
+    # Linear regression: SoH over days since first usable session
+    t0     = soh_df["t"].iloc[0]
+    x_days = (soh_df["t"] - t0).dt.total_seconds() / 86400.0
+    slope_d, intercept = np.polyfit(x_days, soh_df["soh"], 1)
+    sigma    = float((soh_df["soh"] - (slope_d * x_days + intercept)).std())
+    slope_yr = slope_d * 365.25
+
+    now_utc   = pd.Timestamp.now(tz="UTC")
+    soh_now   = float(slope_d * ((now_utc - t0).total_seconds() / 86400.0) + intercept)
+    span_days = float(x_days.iloc[-1])
+    reliable  = len(soh_df) >= 8 and span_days >= 90
+
+    def threshold_crossing(thr: float):
+        """Date at which the fitted trend crosses `thr` (None if it never will)."""
+        if slope_d >= 0 or soh_now <= thr:
+            return None
+        return t0 + pd.Timedelta(days=(thr - intercept) / slope_d)
+
+    c_soh, c_rate, c_prog = st.columns(3)
+    with c_soh:
+        soh_col = "#4ade80" if soh_now > 90 else "#ffaa00" if soh_now > 80 else "#ef4444"
+        st.markdown(
+            card("🏥 Aktueller SoH (Trend)", f"{soh_now:.1f} %",
+                 sub=f"aus {len(soh_df)} Ladevorgängen · ±{sigma:.1f} % Streuung",
+                 color=soh_col),
+            unsafe_allow_html=True,
+        )
+    with c_rate:
+        if slope_yr >= 0:
+            rate_val, rate_sub, rate_col = (
+                "≈ 0 % / Jahr", "Kein messbarer Abbau im Zeitraum", "#4ade80")
+        else:
+            rate_val = f"{slope_yr:.1f} % / Jahr"
+            rate_sub = f"{slope_yr / 12:.2f} % pro Monat (lineare Regression)"
+            rate_col = "#4ade80" if slope_yr > -1.5 else "#ffaa00" if slope_yr > -3 else "#ef4444"
+        st.markdown(card("📉 Degradation", rate_val, sub=rate_sub, color=rate_col),
+                    unsafe_allow_html=True)
+    with c_prog:
+        d80 = threshold_crossing(80)
+        if not reliable:
+            p_val, p_sub, p_col = "—", "Zu wenig Daten für Prognose", "#9ca3af"
+        elif soh_now <= 80:
+            p_val, p_sub, p_col = "unterschritten", "SoH liegt bereits unter 80 %", "#ef4444"
+        elif d80 is None:
+            p_val, p_sub, p_col = "—", "Kein Abwärtstrend messbar", "#4ade80"
+        else:
+            yrs = (d80 - now_utc).days / 365.25
+            if yrs < 30:
+                p_val, p_sub = f"~ {yrs:.1f} Jahre", f"80 % Garantie-Schwelle ca. {d80.strftime('%m/%Y')}"
+            else:
+                p_val, p_sub = "> 30 Jahre", "80 % praktisch nicht erreichbar"
+            p_col = "#3b82f6"
+        st.markdown(card("🔮 Prognose 80 %", p_val, sub=p_sub, color=p_col),
+                    unsafe_allow_html=True)
+
+    st.write("")
+
+    fig_soh = go.Figure()
+
+    for thr, lbl, col in ((100, "Neuzustand", "#4ade80"),
+                          (90,  "90 %",       "#a3e635"),
+                          (80,  "Garantie 80 %",       "#ffaa00"),
+                          (70,  "Lebensdauerende 70 %", "#ef4444")):
+        fig_soh.add_hline(
+            y=thr, line=dict(color=col, width=1, dash="dot"), opacity=0.35,
+            annotation_text=lbl, annotation_position="top right",
+            annotation_font=dict(size=10, color=col),
+        )
+
+    # Trend line + ±1σ band, projected 120 days beyond the last sample
+    fit_t = pd.date_range(t0, soh_df["t"].max() + pd.Timedelta(days=120), periods=60)
+    fit_x = np.array((fit_t - t0).total_seconds()) / 86400.0
+    fit_y = slope_d * fit_x + intercept
+    fig_soh.add_trace(go.Scatter(
+        x=list(fit_t) + list(fit_t[::-1]),
+        y=list(fit_y + sigma) + list((fit_y - sigma)[::-1]),
+        fill="toself", fillcolor="rgba(59,130,246,0.09)",
+        line=dict(width=0), hoverinfo="skip", showlegend=False,
+    ))
+    fig_soh.add_trace(go.Scatter(
+        x=fit_t, y=fit_y, mode="lines", name="Trend (±1σ)",
+        line=dict(color="#3b82f6", width=2, dash="dash"),
+        hovertemplate="%{x|%d.%m.%Y}<br>Trend: %{y:.1f}%<extra></extra>",
+    ))
+
+    m_avg = soh_df.groupby("month")["soh"].mean()
+    m_t   = pd.to_datetime([f"{m}-15" for m in m_avg.index], utc=True)
+    fig_soh.add_trace(go.Scatter(
+        x=m_t, y=m_avg.values, mode="lines+markers", name="Monatsmittel",
+        line=dict(color="#00cc88", width=2),
+        marker=dict(size=9, symbol="diamond"),
+        hovertemplate="%{x|%m/%Y}<br>Ø SoH: %{y:.1f}%<extra></extra>",
+    ))
+
+    hover_extra = soh_df.apply(
+        lambda r: f"ΔSOC {r['delta_soc']:.0f} % · "
+                  + (f"{r['temp']:.0f} °C Akku" if pd.notna(r["temp"]) else "Temp. unbekannt"),
+        axis=1,
+    )
+    fig_soh.add_trace(go.Scatter(
+        x=soh_df["t"], y=soh_df["soh"], mode="markers", name="Einzelmessung",
+        marker=dict(size=9, color="#93c5fd", opacity=0.85,
+                    line=dict(color="#0e1520", width=1)),
+        customdata=hover_extra,
+        hovertemplate="%{x|%d.%m.%Y}<br>SoH: %{y:.1f}%<br>%{customdata}<extra></extra>",
+    ))
+
+    y_min = min(68.0, float(soh_df["soh"].min()) - 3)
+    fig_soh.update_layout(
+        height=380,
+        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+        margin=dict(t=20, b=10, l=10, r=10),
+        font=dict(color="#9ca3af", size=11),
+        legend=dict(orientation="h", y=1.1, x=0, bgcolor="rgba(0,0,0,0)"),
+        xaxis=dict(gridcolor="rgba(255,255,255,0.05)", zeroline=False),
+        yaxis=dict(title="SoH (%)", range=[y_min, 104],
+                   gridcolor="rgba(255,255,255,0.05)", zeroline=False),
+    )
+    st.plotly_chart(fig_soh, use_container_width=True)
+
+    if not reliable:
+        st.info(
+            f"Für eine belastbare Degradations-Prognose werden mindestens 8 "
+            f"auswertbare Ladevorgänge über ≥ 90 Tage benötigt "
+            f"(aktuell: {len(soh_df)} Ladevorgänge über {span_days:.0f} Tage)."
+        )
+    elif slope_d >= 0:
+        st.info(
+            "Im bisherigen Messzeitraum ist kein Kapazitätsverlust messbar "
+            "(Trend flach bzw. positiv — vermutlich überlagern saisonale "
+            "Temperatur- und Messeffekte die tatsächliche Degradation). "
+            "Eine Schwellen-Prognose ist erst mit längerer Datenhistorie möglich."
+        )
+    else:
+        prog_lines = []
+        for thr in (90, 80, 70):
+            if soh_now <= thr:
+                prog_lines.append(f"**{thr} % SoH**: bereits unterschritten")
+                continue
+            d = threshold_crossing(thr)
+            yrs = (d - now_utc).days / 365.25
+            if yrs > 30:
+                prog_lines.append(f"**{thr} % SoH**: in > 30 Jahren")
+            else:
+                prog_lines.append(
+                    f"**{thr} % SoH**: voraussichtlich in ca. {yrs:.1f} Jahren "
+                    f"({d.strftime('%m/%Y')})"
+                )
+        st.markdown("🔮 **Prognose** (lineare Extrapolation): " + " · ".join(prog_lines))
 
 
 # ── Footer ────────────────────────────────────────────────────────────────────

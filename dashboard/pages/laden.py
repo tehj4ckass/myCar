@@ -1,5 +1,5 @@
+import html
 import os
-import sqlite3
 from datetime import datetime, timezone
 
 import pandas as pd
@@ -8,7 +8,7 @@ from plotly.subplots import make_subplots
 import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
-from db import DB_PATH, get_conn, latest
+from db import get_conn, latest
 
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
 BATTERY_KWH = 58
@@ -82,13 +82,18 @@ hr { border-color: rgba(255,255,255,0.07) !important; }
 st_autorefresh(interval=300_000, key="laden_refresh")
 
 
+@st.cache_data(ttl=300)
 def history(suffix, limit=2000):
+    # Fetch the most-recent `limit` rows (DESC), then restore chronological order.
+    # Ordering ASC with a LIMIT would freeze the chart on the oldest rows once the
+    # table grows beyond `limit`.
     rows = get_conn().execute(
-        "SELECT timestamp, payload FROM messages WHERE topic LIKE ? ORDER BY id ASC LIMIT ?",
+        "SELECT timestamp, payload FROM messages WHERE topic LIKE ? ORDER BY id DESC LIMIT ?",
         (f"%{suffix}", limit),
     ).fetchall()
     if not rows:
         return pd.DataFrame()
+    rows.reverse()
     df = pd.DataFrame(rows, columns=["timestamp", "value"])
     df["timestamp"] = pd.to_datetime(df["timestamp"], format="ISO8601", utc=True).dt.tz_convert("Europe/Vienna")
     df["value"] = pd.to_numeric(df["value"], errors="coerce")
@@ -109,9 +114,12 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
     def soc_at(t):
         r = conn.execute(
             "SELECT payload FROM messages WHERE topic LIKE '%drives/primary/level' "
-            "AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1", (t,),
+            "AND payload != '' AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1", (t,),
         ).fetchone()
-        return float(r[0]) if r else None
+        try:
+            return float(r[0]) if r else None
+        except (ValueError, TypeError):
+            return None
 
     def _parse_ts(ts):
         dt = datetime.fromisoformat(ts)
@@ -158,6 +166,7 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
     }
 
 
+@st.cache_data(ttl=300)
 def detect_sessions():
     conn = get_conn()
 
@@ -226,6 +235,9 @@ with h1:
 with h2:
     st.write("")
     if st.button("↺"):
+        # Drop the ttl=300 caches so a manual refresh genuinely refetches
+        # instead of re-rendering the same cached data.
+        st.cache_data.clear()
         st.rerun()
 
 # ── Fetch current state ───────────────────────────────────────────────────────
@@ -238,8 +250,11 @@ batt_range,   _ = latest("drives/primary/range")
 target_lvl,   _ = latest("charging/settings/target_level")
 max_current,  _ = latest("charging/settings/maximum_current")
 
-lvl         = float(batt_level) if batt_level else 0.0
-is_charging = charge_state not in (None, "off", "invalid", "")
+try:
+    lvl = float(batt_level) if batt_level else 0.0
+except (ValueError, TypeError):
+    lvl = 0.0
+is_charging = _is_active(charge_state or "")
 
 # Status banner
 if is_charging:
@@ -270,7 +285,7 @@ with c1:
     lc = "#4ade80" if lvl > 20 else "#ffaa00" if lvl > 10 else "#ef4444"
     st.markdown(card("🔋 Ladestand", f"{lvl:.0f} %", color=lc), unsafe_allow_html=True)
 with c2:
-    st.markdown(card("Status", state_labels.get((charge_state or "").lower(), charge_state or "—")), unsafe_allow_html=True)
+    st.markdown(card("Status", state_labels.get((charge_state or "").lower(), html.escape(charge_state) if charge_state else "—")), unsafe_allow_html=True)
 with c3:
     pwr_val = f"{float(charge_power):.1f} kW" if charge_power else "—"
     st.markdown(card("⚡ Leistung", pwr_val, color="#ffaa00" if is_charging else "#f1f5f9"), unsafe_allow_html=True)

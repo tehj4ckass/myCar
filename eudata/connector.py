@@ -119,10 +119,13 @@ async def push_abrp(session: aiohttp.ClientSession, data_points: list[dict]) -> 
         except (ValueError, TypeError):
             pass
 
+    params = {"token": ABRP_TOKEN}
+    if ABRP_API_KEY:
+        params["api_key"] = ABRP_API_KEY
     try:
         async with session.post(
             ABRP_API_URL,
-            params={"api_key": ABRP_API_KEY, "token": ABRP_TOKEN},
+            params=params,
             json={"tlm": tlm},
             timeout=aiohttp.ClientTimeout(total=10),
         ) as resp:
@@ -206,9 +209,11 @@ def build_topics(vin: str, nickname: str, data_points: list[dict]) -> dict[str, 
             pass
 
     # ── vehicle state (derived: charging > parked; driving not detectable at 15 min)
+    # NOTE: charge_state_raw is the full EU enum (e.g. "charge_state_charging"),
+    # so normalize it before testing — comparing the raw enum against short names
+    # ("charging", …) never matched and pinned the state to "parked" permanently.
     if charge_state_raw:
-        active_states = {"charging", "conserving", "charge_purpose_reached"}
-        vs = "charging" if charge_state_raw.lower() in active_states else "parked"
+        vs = "charging" if _normalize_charge_state(charge_state_raw) == "charging" else "parked"
         topics[f"{base}/garage/{vin}/state"] = vs
 
     # ── climatisation
@@ -300,7 +305,7 @@ async def main() -> None:
             await fetch_and_publish(client, mqtt_client, session)
         except AuthError as e:
             _LOGGER.error("Authentication failed: %s", e)
-            pub(mqtt_client, "eudata/api_status", f"Auth-Fehler")
+            pub(mqtt_client, "eudata/api_status", "Auth-Fehler")
         except ApiError as e:
             _LOGGER.error("API error: %s", e)
             # extract "HTTP 5xx" from message like "GET … -> HTTP 500"

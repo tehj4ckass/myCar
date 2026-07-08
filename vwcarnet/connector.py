@@ -32,6 +32,7 @@ VW_EMAIL      = os.environ.get("VW_USERNAME", "")
 VW_PASSWORD   = os.environ.get("VW_PASSWORD", "")
 POLL_INTERVAL = int(os.environ.get("POLL_INTERVAL_SECONDS", "300"))   # 5 min default
 ABRP_TOKEN    = os.environ.get("ABRP_TOKEN", "")
+ABRP_API_KEY  = os.environ.get("ABRP_API_KEY", "")
 
 ABRP_API_URL = "https://api.iternio.com/1/tlm/send"
 
@@ -184,10 +185,13 @@ async def push_abrp(session: aiohttp.ClientSession, vehicle) -> None:
         tlm["lat"] = pos["lat"]
         tlm["lon"] = pos["lng"]
 
+    params = {"token": ABRP_TOKEN}
+    if ABRP_API_KEY:
+        params["api_key"] = ABRP_API_KEY
     try:
         async with session.post(
             ABRP_API_URL,
-            params={"token": ABRP_TOKEN},
+            params=params,
             json={"tlm": tlm},
             timeout=aiohttp.ClientTimeout(total=10),
         ) as resp:
