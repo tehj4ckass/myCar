@@ -21,3 +21,5 @@ __pycache__/
 # ── Scratch / temp ─────────────────────────────────────────────────────────────
 dashboard/scratch/
 *.log
+database/*.db
+database/*.db.*
