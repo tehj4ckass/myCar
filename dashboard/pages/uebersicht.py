@@ -505,7 +505,7 @@ elif is_online:
 else:
     pill = '<span class="status-pill pill-gray">○ Offline</span>'
 
-last_ok_str = last_data_ts[:19].replace("T", " ") if last_data_ts else "—"
+last_ok_str = html.escape(last_data_ts[:19].replace("T", " ")) if last_data_ts else "—"
 
 h_title, h_status = st.columns([3, 2], vertical_alignment="center")
 with h_title:

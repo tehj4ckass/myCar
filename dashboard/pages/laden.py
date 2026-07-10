@@ -302,7 +302,7 @@ with c5:
             else:
                 st.markdown(card("⏱ Letzte Ladung", done_dt.strftime("%d.%m. %H:%M")), unsafe_allow_html=True)
         except Exception:
-            st.markdown(card("⏱ ETA", est_done[:16]), unsafe_allow_html=True)
+            st.markdown(card("⏱ ETA", html.escape(est_done[:16])), unsafe_allow_html=True)
     else:
         st.markdown(card("⏱ ETA", "—"), unsafe_allow_html=True)
 with c6:
