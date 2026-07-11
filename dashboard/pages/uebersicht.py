@@ -450,7 +450,7 @@ def _api_status(api_status: str | None, api_status_ts: str | None, last_data_ts:
         if api_status == "ok":
             return "🟢", "OK"
         elif api_status:
-            detail = api_status  # e.g. "HTTP 500", "Auth-Fehler"
+            detail = html.escape(api_status)  # e.g. "HTTP 500", "Auth-Fehler"
             return "🔴", f"Keine Verbindung ({detail})"
 
     # Fallback: derive from data age alone
