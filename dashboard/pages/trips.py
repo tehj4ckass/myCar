@@ -1,3 +1,4 @@
+import html
 import os
 from datetime import datetime
 
@@ -141,7 +142,7 @@ state_banners = {
     "parked":   ("🅿️ Fahrzeug geparkt", "info"),
     "charging": ("⚡ Fahrzeug lädt", "info"),
 }
-msg, kind = state_banners.get(vehicle_state or "", (f"○ Status: {vehicle_state or 'unbekannt'}", "info"))
+msg, kind = state_banners.get(vehicle_state or "", (f"○ Status: {html.escape(vehicle_state) if vehicle_state else 'unbekannt'}", "info"))
 getattr(st, kind)(msg)
 
 # ── Quick Stats ───────────────────────────────────────────────────────────────
