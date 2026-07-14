@@ -1,4 +1,7 @@
-## 2026-07-06 - Prevent SQL Injection via Parameterized Queries
-**Vulnerability:** SQL injection vulnerability by using f-string interpolation directly in the WHERE clause (e.g., `WHERE topic LIKE '%{VIN}/state'`). This exposes the database to injection attacks if the `VIN` variable or other interpolated strings are attacker-controlled.
-**Learning:** Even internal variables or environment variables like `VIN` should be treated as untrusted and parameterized to ensure robust security practices and prevent potential SQL injection vectors if sources change. When working with `LIKE` clauses in SQLite, use string concatenation (e.g., `'%' || ? || '/state'`) rather than f-strings to securely bind parameters.
-**Prevention:** Never use f-strings or direct concatenation for variables in SQL queries. Always use parameterized queries (e.g., `?` in SQLite) and handle string construction for `LIKE` clauses using database-native concatenation (e.g., `||`).
+## YYYY-MM-DD - Streamlit UI Component XSS Vulnerability
+
+**Vulnerability:** The application used `st.markdown(..., unsafe_allow_html=True)` to render custom HTML components (`card()` and `gauge_card()`), but directly interpolated raw variables (labels, values, colors) without escaping them. This allowed potential Cross-Site Scripting (XSS) if malicious payloads were returned from the database or supplied via user inputs.
+
+**Learning:** Streamlit's `unsafe_allow_html=True` circumvents its built-in XSS protections. Any custom HTML generated within the Python backend must handle escaping manually. Additionally, numeric types passed to the component must be cast to strings before applying `html.escape()` to prevent `TypeError` crashes.
+
+**Prevention:** Always wrap dynamically interpolated values in HTML strings with `html.escape(str(value))` before returning them for rendering with `st.markdown(..., unsafe_allow_html=True)`. Ensure variables are cast to strings first to accommodate arbitrary data types safely.

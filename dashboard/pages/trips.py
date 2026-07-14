@@ -1,4 +1,5 @@
 import os
+import html
 from datetime import datetime
 
 import pandas as pd
@@ -81,11 +82,14 @@ st_autorefresh(interval=300_000, key="trips_refresh")
 
 
 def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
+    label_esc = html.escape(str(label))
+    value_esc = html.escape(str(value))
+    color_esc = html.escape(str(color))
+    sub_html = f'<div class="card-sub">{html.escape(str(sub))}</div>' if sub else ""
     return f"""
     <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
+        <div class="card-label">{label_esc}</div>
+        <div class="card-value" style="color:{color_esc};">{value_esc}</div>
         {sub_html}
     </div>"""
 

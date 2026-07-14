@@ -176,11 +176,14 @@ def val(v, fmt=None, fallback="—"):
 
 
 def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
+    label_esc = html.escape(str(label))
+    value_esc = html.escape(str(value))
+    color_esc = html.escape(str(color))
+    sub_html = f'<div class="card-sub">{html.escape(str(sub))}</div>' if sub else ""
     return f"""
     <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
+        <div class="card-label">{label_esc}</div>
+        <div class="card-value" style="color:{color_esc};">{value_esc}</div>
         {sub_html}
     </div>"""
 
@@ -194,6 +197,8 @@ def gauge_card(label, pct, sub=""):
     arc  = circ * 0.75
     gap  = circ - arc
     filled = pct / 100 * arc
+
+    label_esc = html.escape(str(label))
 
     svg = f"""
     <svg viewBox="0 0 120 110" style="width:100%;max-width:190px;height:auto;display:block;margin:0 auto;">
@@ -211,10 +216,10 @@ def gauge_card(label, pct, sub=""):
         font-family="system-ui,-apple-system,sans-serif" letter-spacing="0.12em">AKKU</text>
     </svg>"""
 
-    sub_html = f'<div class="gauge-sub">{sub}</div>' if sub else ""
+    sub_html = f'<div class="gauge-sub">{html.escape(str(sub))}</div>' if sub else ""
     return f"""
     <div class="gauge-card">
-        <div class="gauge-label">{label}</div>
+        <div class="gauge-label">{label_esc}</div>
         {svg}
         {sub_html}
     </div>"""
