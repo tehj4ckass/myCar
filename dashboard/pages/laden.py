@@ -1,3 +1,4 @@
+import bisect
 import html
 import os
 from datetime import datetime, timezone
@@ -110,16 +111,22 @@ def _is_active(state: str) -> bool:
     return state.strip().lower() in _CHARGING_STATE_VALUES
 
 
-def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
+def _build_session(
+    session_start: str, ts_str: str,
+    soc_ts: list[str], soc_vals: list[str],
+    pwr_ts: list[str], pwr_vals: list[str],
+    type_ts: list[str], type_vals: list[str]
+) -> dict | None:
     def soc_at(t):
-        r = conn.execute(
-            "SELECT payload FROM messages WHERE topic LIKE '%drives/primary/level' "
-            "AND payload != '' AND timestamp <= ? ORDER BY timestamp DESC LIMIT 1", (t,),
-        ).fetchone()
-        try:
-            return float(r[0]) if r else None
-        except (ValueError, TypeError):
-            return None
+        idx = bisect.bisect_right(soc_ts, t)
+        while idx > 0:
+            idx -= 1
+            if soc_vals[idx] != "":
+                try:
+                    return float(soc_vals[idx])
+                except (ValueError, TypeError):
+                    pass
+        return None
 
     def _parse_ts(ts):
         dt = datetime.fromisoformat(ts)
@@ -135,25 +142,33 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
     e_soc = soc_at(ts_str)
     energy = round((e_soc - s_soc) * BATTERY_KWH / 100, 2) if s_soc and e_soc else None
 
-    pwr_rows = conn.execute(
-        "SELECT payload FROM messages WHERE topic LIKE '%' || ? || '/charging/power' "
-        "AND timestamp BETWEEN ? AND ?", (VIN, session_start, ts_str),
-    ).fetchall()
-    avg_pwr = (
-        sum(float(r[0]) for r in pwr_rows if r[0]) / len(pwr_rows)
-        if pwr_rows else None
-    )
+    # Power
+    p_start_idx = bisect.bisect_left(pwr_ts, session_start)
+    p_end_idx = bisect.bisect_right(pwr_ts, ts_str)
+    pwr_session = pwr_vals[p_start_idx:p_end_idx]
 
-    type_rows = conn.execute(
-        "SELECT payload FROM messages WHERE topic LIKE '%' || ? || '/charging/type' "
-        "AND timestamp BETWEEN ? AND ?", (VIN, session_start, ts_str),
-    ).fetchall()
+    valid_pwrs = []
+    for p in pwr_session:
+        if p:
+            try:
+                valid_pwrs.append(float(p))
+            except ValueError:
+                pass
+
+    avg_pwr = sum(valid_pwrs) / len(valid_pwrs) if valid_pwrs else None
+
+    # Charge type
+    t_start_idx = bisect.bisect_left(type_ts, session_start)
+    t_end_idx = bisect.bisect_right(type_ts, ts_str)
+    type_session = type_vals[t_start_idx:t_end_idx]
+
     def _norm_type(v):
         v = v.strip().lower()
         if v.startswith("charge_type_"):
             v = v[len("charge_type_"):]
         return v
-    types = [_norm_type(r[0]) for r in type_rows if r[0].strip() not in ("invalid", "")]
+
+    types = [_norm_type(t) for t in type_session if t and t.strip() not in ("invalid", "")]
     charge_type = max(set(types), key=types.count) if types else "ac"
     rate = COST_DC if "dc" in charge_type else COST_AC
     cost = round(energy * rate, 2) if energy else None
@@ -170,6 +185,28 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
 def detect_sessions():
     conn = get_conn()
 
+    # ── Bulk Fetching ────────────────────────────────────────────────────────
+    # Fetch SOC, power, and type data once for fast in-memory lookups
+    soc_rows = conn.execute(
+        "SELECT timestamp, payload FROM messages WHERE topic LIKE '%drives/primary/level' ORDER BY timestamp"
+    ).fetchall()
+    soc_ts = [r[0] for r in soc_rows]
+    soc_vals = [r[1] for r in soc_rows]
+
+    pwr_all_rows = conn.execute(
+        "SELECT timestamp, payload FROM messages WHERE topic LIKE '%' || ? || '/charging/power' ORDER BY timestamp",
+        (VIN,)
+    ).fetchall()
+    pwr_ts = [r[0] for r in pwr_all_rows]
+    pwr_vals = [r[1] for r in pwr_all_rows]
+
+    type_rows = conn.execute(
+        "SELECT timestamp, payload FROM messages WHERE topic LIKE '%' || ? || '/charging/type' ORDER BY timestamp",
+        (VIN,)
+    ).fetchall()
+    type_ts = [r[0] for r in type_rows]
+    type_vals = [r[1] for r in type_rows]
+
     # ── Primary: state-transition based detection ──────────────────────────────
     state_rows = conn.execute(
         "SELECT timestamp, payload FROM messages WHERE topic LIKE '%' || ? || '/charging/state' ORDER BY timestamp",
@@ -185,7 +222,12 @@ def detect_sessions():
         if not _is_active(prev or "") and active:
             session_start = ts_str
         elif _is_active(prev or "") and not active and session_start:
-            s = _build_session(conn, session_start, ts_str)
+            s = _build_session(
+                session_start, ts_str,
+                soc_ts, soc_vals,
+                pwr_ts, pwr_vals,
+                type_ts, type_vals
+            )
             if s:
                 sessions.append(s)
                 state_intervals.append((session_start, ts_str))
@@ -193,20 +235,25 @@ def detect_sessions():
         prev = raw_state
 
     # ── Fallback: power-based detection for sessions with no state entries ──────
-    pwr_rows = conn.execute(
-        "SELECT timestamp, CAST(payload AS REAL) FROM messages "
-        "WHERE topic LIKE '%' || ? || '/charging/power' ORDER BY timestamp",
-        (VIN,)
-    ).fetchall()
-
+    # We can reuse the pre-fetched pwr_ts and pwr_vals arrays instead of querying again
     pwr_start = None
-    for i, (ts_str, pwr) in enumerate(pwr_rows):
+    for ts_str, pwr_val in zip(pwr_ts, pwr_vals):
+        try:
+            pwr = float(pwr_val) if pwr_val else None
+        except ValueError:
+            pwr = None
+
         in_state_session = any(a <= ts_str <= b for a, b in state_intervals)
         if pwr and pwr > 0 and pwr_start is None and not in_state_session:
             pwr_start = ts_str
         elif (pwr is None or pwr == 0) and pwr_start is not None:
             if not any(a <= pwr_start <= b for a, b in state_intervals):
-                s = _build_session(conn, pwr_start, ts_str)
+                s = _build_session(
+                    pwr_start, ts_str,
+                    soc_ts, soc_vals,
+                    pwr_ts, pwr_vals,
+                    type_ts, type_vals
+                )
                 if s:
                     sessions.append(s)
             pwr_start = None
