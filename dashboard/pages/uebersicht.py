@@ -176,11 +176,11 @@ def val(v, fmt=None, fallback="—"):
 
 
 def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
+    sub_html = f'<div class="card-sub">{html.escape(str(sub))}</div>' if sub else ""
     return f"""
     <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
+        <div class="card-label">{html.escape(str(label))}</div>
+        <div class="card-value" style="color:{color};">{html.escape(str(value))}</div>
         {sub_html}
     </div>"""
 
@@ -211,10 +211,10 @@ def gauge_card(label, pct, sub=""):
         font-family="system-ui,-apple-system,sans-serif" letter-spacing="0.12em">AKKU</text>
     </svg>"""
 
-    sub_html = f'<div class="gauge-sub">{sub}</div>' if sub else ""
+    sub_html = f'<div class="gauge-sub">{html.escape(str(sub))}</div>' if sub else ""
     return f"""
     <div class="gauge-card">
-        <div class="gauge-label">{label}</div>
+        <div class="gauge-label">{html.escape(str(label))}</div>
         {svg}
         {sub_html}
     </div>"""
@@ -557,7 +557,7 @@ with c_state:
         "charging":     ("⚡ Lädt",        "#ffaa00"),
         "ignition_on":  ("🔑 Zündung an", "#3b82f6"),
     }
-    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {html.escape(vehicle_state) if vehicle_state else '—'}", "#9ca3af"))
+    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {vehicle_state if vehicle_state else '—'}", "#9ca3af"))
     st.markdown(card("🚦 Status", s_val, color=s_col), unsafe_allow_html=True)
 
 st.write("")
