@@ -1,3 +1,4 @@
+import html
 import os
 from datetime import datetime
 
@@ -81,7 +82,9 @@ st_autorefresh(interval=300_000, key="trips_refresh")
 
 
 def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
+    label = html.escape(str(label))
+    value = html.escape(str(value))
+    sub_html = f'<div class="card-sub">{html.escape(str(sub))}</div>' if sub else ""
     return f"""
     <div class="card">
         <div class="card-label">{label}</div>
