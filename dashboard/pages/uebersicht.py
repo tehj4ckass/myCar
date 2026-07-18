@@ -176,6 +176,11 @@ def val(v, fmt=None, fallback="—"):
 
 
 def card(label, value, sub="", color="#f1f5f9"):
+    label = html.escape(str(label))
+    value = html.escape(str(value))
+    sub = html.escape(str(sub)) if sub else ""
+    color = html.escape(str(color))
+
     sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
     return f"""
     <div class="card">
@@ -186,6 +191,9 @@ def card(label, value, sub="", color="#f1f5f9"):
 
 
 def gauge_card(label, pct, sub=""):
+    label = html.escape(str(label))
+    sub = html.escape(str(sub)) if sub else ""
+
     pct = max(0, min(100, float(pct)))
     color = "#4ade80" if pct > 20 else "#ffaa00" if pct > 10 else "#ef4444"
 
@@ -557,7 +565,7 @@ with c_state:
         "charging":     ("⚡ Lädt",        "#ffaa00"),
         "ignition_on":  ("🔑 Zündung an", "#3b82f6"),
     }
-    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {html.escape(vehicle_state) if vehicle_state else '—'}", "#9ca3af"))
+    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {vehicle_state if vehicle_state else '—'}", "#9ca3af"))
     st.markdown(card("🚦 Status", s_val, color=s_col), unsafe_allow_html=True)
 
 st.write("")

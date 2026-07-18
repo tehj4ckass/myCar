@@ -216,6 +216,11 @@ def detect_sessions():
 
 
 def card(label, value, sub="", color="#f1f5f9"):
+    label = html.escape(str(label))
+    value = html.escape(str(value))
+    sub = html.escape(str(sub)) if sub else ""
+    color = html.escape(str(color))
+
     sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
     return f"""
     <div class="card">
@@ -285,7 +290,7 @@ with c1:
     lc = "#4ade80" if lvl > 20 else "#ffaa00" if lvl > 10 else "#ef4444"
     st.markdown(card("🔋 Ladestand", f"{lvl:.0f} %", color=lc), unsafe_allow_html=True)
 with c2:
-    st.markdown(card("Status", state_labels.get((charge_state or "").lower(), html.escape(charge_state) if charge_state else "—")), unsafe_allow_html=True)
+    st.markdown(card("Status", state_labels.get((charge_state or "").lower(), charge_state if charge_state else "—")), unsafe_allow_html=True)
 with c3:
     pwr_val = f"{float(charge_power):.1f} kW" if charge_power else "—"
     st.markdown(card("⚡ Leistung", pwr_val, color="#ffaa00" if is_charging else "#f1f5f9"), unsafe_allow_html=True)
