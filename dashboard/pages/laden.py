@@ -1,3 +1,5 @@
+import bisect
+from collections import defaultdict
 import html
 import os
 from datetime import datetime, timezone
@@ -110,7 +112,9 @@ def _is_active(state: str) -> bool:
     return state.strip().lower() in _CHARGING_STATE_VALUES
 
 
-def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
+
+
+def _build_session(conn, session_start: str, ts_str: str, data_by_topic=None) -> dict | None:
     def soc_at(t):
         r = conn.execute(
             "SELECT payload FROM messages WHERE topic LIKE '%drives/primary/level' "
@@ -120,6 +124,14 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
             return float(r[0]) if r else None
         except (ValueError, TypeError):
             return None
+
+    def get_between(topic_pattern, t_start, t_end):
+        if not data_by_topic: return []
+        tss, vals = data_by_topic.get(topic_pattern, ([], []))
+        if not tss: return []
+        idx_start = bisect.bisect_left(tss, t_start)
+        idx_end = bisect.bisect_right(tss, t_end)
+        return [vals[i] for i in range(idx_start, idx_end)]
 
     def _parse_ts(ts):
         dt = datetime.fromisoformat(ts)
@@ -135,33 +147,55 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
     e_soc = soc_at(ts_str)
     energy = round((e_soc - s_soc) * BATTERY_KWH / 100, 2) if s_soc and e_soc else None
 
-    pwr_rows = conn.execute(
-        "SELECT payload FROM messages WHERE topic LIKE '%' || ? || '/charging/power' "
-        "AND timestamp BETWEEN ? AND ?", (VIN, session_start, ts_str),
-    ).fetchall()
+    if data_by_topic:
+        pwr_rows = get_between(f"%{VIN}/charging/power", session_start, ts_str)
+        type_rows = get_between(f"%{VIN}/charging/type", session_start, ts_str)
+    else:
+        pwr_db_rows = conn.execute(
+            "SELECT payload FROM messages WHERE topic LIKE '%' || ? || '/charging/power' "
+            "AND timestamp BETWEEN ? AND ?", (VIN, session_start, ts_str),
+        ).fetchall()
+        pwr_rows = [r[0] for r in pwr_db_rows] if pwr_db_rows else []
+
+        type_db_rows = conn.execute(
+            "SELECT payload FROM messages WHERE topic LIKE '%' || ? || '/charging/type' "
+            "AND timestamp BETWEEN ? AND ?", (VIN, session_start, ts_str),
+        ).fetchall()
+        type_rows = [r[0] for r in type_db_rows] if type_db_rows else []
+
     avg_pwr = (
-        sum(float(r[0]) for r in pwr_rows if r[0]) / len(pwr_rows)
+        sum(float(r) for r in pwr_rows if r) / len(pwr_rows)
         if pwr_rows else None
     )
+    if avg_pwr is not None:
+        avg_pwr = round(avg_pwr, 1)
 
-    type_rows = conn.execute(
-        "SELECT payload FROM messages WHERE topic LIKE '%' || ? || '/charging/type' "
-        "AND timestamp BETWEEN ? AND ?", (VIN, session_start, ts_str),
-    ).fetchall()
     def _norm_type(v):
         v = v.strip().lower()
         if v.startswith("charge_type_"):
-            v = v[len("charge_type_"):]
+            return v.replace("charge_type_", "")
         return v
-    types = [_norm_type(r[0]) for r in type_rows if r[0].strip() not in ("invalid", "")]
-    charge_type = max(set(types), key=types.count) if types else "ac"
-    rate = COST_DC if "dc" in charge_type else COST_AC
-    cost = round(energy * rate, 2) if energy else None
+
+    charge_type = "ac"
+    if type_rows:
+        t_counts = {}
+        for v in type_rows:
+            if not v: continue
+            n = _norm_type(v)
+            if n == "invalid": continue
+            t_counts[n] = t_counts.get(n, 0) + 1
+        if t_counts:
+            charge_type = max(t_counts, key=t_counts.get)
+
+    cost = None
+    if energy:
+        rate = COST_DC if "dc" in charge_type else COST_AC
+        cost = round(energy * rate, 2)
 
     return {
         "start": start_dt, "end": end_dt, "duration": duration,
         "start_soc": s_soc, "end_soc": e_soc,
-        "energy_kwh": energy, "avg_power": round(avg_pwr, 1) if avg_pwr else None,
+        "energy_kwh": energy, "avg_power": avg_pwr,
         "charge_type": charge_type, "cost": cost,
     }
 
@@ -176,7 +210,7 @@ def detect_sessions():
         (VIN,)
     ).fetchall()
 
-    sessions = []
+    sessions_boundaries = []
     session_start, prev = None, None
     state_intervals = []   # track covered time windows for power-fallback dedup
 
@@ -185,10 +219,8 @@ def detect_sessions():
         if not _is_active(prev or "") and active:
             session_start = ts_str
         elif _is_active(prev or "") and not active and session_start:
-            s = _build_session(conn, session_start, ts_str)
-            if s:
-                sessions.append(s)
-                state_intervals.append((session_start, ts_str))
+            sessions_boundaries.append((session_start, ts_str))
+            state_intervals.append((session_start, ts_str))
             session_start = None
         prev = raw_state
 
@@ -206,10 +238,40 @@ def detect_sessions():
             pwr_start = ts_str
         elif (pwr is None or pwr == 0) and pwr_start is not None:
             if not any(a <= pwr_start <= b for a, b in state_intervals):
-                s = _build_session(conn, pwr_start, ts_str)
-                if s:
-                    sessions.append(s)
+                sessions_boundaries.append((pwr_start, ts_str))
             pwr_start = None
+
+    if not sessions_boundaries:
+        return []
+
+    min_ts = min(b[0] for b in sessions_boundaries)
+    max_ts = max(b[1] for b in sessions_boundaries)
+
+    # Pre-fetch time-series data for fast in-memory lookups to avoid N+1 queries
+    topics = [
+        (f"%{VIN}/charging/power", "between"),
+        (f"%{VIN}/charging/type", "between")
+    ]
+
+    data_by_topic = defaultdict(list)
+    for topic_pattern, strategy in topics:
+        # fetch only within boundaries for power and type
+        rows = conn.execute(
+            "SELECT timestamp, payload FROM messages WHERE topic LIKE ? AND timestamp BETWEEN ? AND ? ORDER BY timestamp",
+            (topic_pattern, min_ts, max_ts)
+        ).fetchall()
+
+        if rows:
+            tss, vals = zip(*rows)
+            data_by_topic[topic_pattern] = (list(tss), list(vals))
+        else:
+            data_by_topic[topic_pattern] = ([], [])
+
+    sessions = []
+    for t_start, t_end in sessions_boundaries:
+        s = _build_session(conn, t_start, t_end, data_by_topic)
+        if s:
+            sessions.append(s)
 
     sessions.sort(key=lambda s: s["start"])
     return sessions

@@ -1,4 +1,4 @@
-## 2026-07-06 - Optimize N+1 Query in Trip Detection
+## 2026-07-20 - Optimize N+1 Query in Charge Session Detection
 
-**Learning:** The `detect_trips` function was executing 6-7 queries for every single trip boundary (odometer, SOC, position lat/lon, city location). Over 1000 trips, this resulted in an N+1 query issue that took over 120 seconds.
-**Action:** Always prefer bulk fetching data by topic once and performing fast in-memory lookups (e.g., using `bisect` for binary search) over executing iterative database queries in a loop, particularly when analyzing high-volume time-series data. This reduces execution time substantially (to <0.2 seconds).
+**Learning:** The `detect_sessions` function (specifically `_build_session`) was executing multiple database queries for every single charging session boundary to get the power and charge type. Over a large history of charging sessions, this resulted in an N+1 query issue that took around 5 seconds.
+**Action:** Bulk fetching the required data (power and type) into memory for the bounds of all sessions and using `bisect` for fast `O(log N)` memory lookups instead of executing individual queries makes the processing almost instantaneous. This is the same optimization pattern applied to trip detection previously.
