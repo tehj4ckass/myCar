@@ -7,102 +7,23 @@ import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
 from db import get_conn, latest
+import ui
+from ui import BLUE, GRAY, GREEN, ORANGE, RED, card, format_month, section, val
 
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
-BATTERY_KWH = 58
+# Polestar 2 Long Range Single Motor (MY2027): 82 kWh brutto, 79 kWh netto (nutzbar)
+BATTERY_KWH = 79
 
-MONTHS_DE = {
-    1: "Januar", 2: "Februar", 3: "März",     4: "April",
-    5: "Mai",    6: "Juni",    7: "Juli",      8: "August",
-    9: "September", 10: "Oktober", 11: "November", 12: "Dezember",
-}
 
-st.markdown("""
-<style>
-*, body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif !important; }
-.stApp { background: #080d14 !important; color: #e8edf5; }
-.block-container { padding-top: 1.25rem !important; padding-bottom: 2rem !important; }
-hr { border-color: rgba(255,255,255,0.07) !important; }
 
-.card {
-    background: #0e1520;
-    border-radius: 13px;
-    padding: 22px 24px;
-    border: 1px solid rgba(255,255,255,0.04);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.25);
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    transition: transform 0.18s ease, border-color 0.18s ease;
-}
-.card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.09); }
-.card-label {
-    font-size: 11px; font-weight: 600; letter-spacing: 0.09em;
-    text-transform: uppercase; color: #9ca3af; margin-bottom: 10px;
-}
-.card-value { font-size: 2rem; font-weight: 700; line-height: 1.15; color: #f1f5f9; }
-.card-sub { font-size: 12.5px; color: rgba(255,255,255,0.32); margin-top: 7px; line-height: 1.45; }
-
-.section-rule {
-    display: flex; align-items: center; gap: 12px;
-    margin: 22px 0 14px 0;
-}
-.section-rule span {
-    font-size: 11px; font-weight: 600; letter-spacing: 0.09em;
-    text-transform: uppercase; color: rgba(255,255,255,0.28); white-space: nowrap;
-}
-.section-rule::after { content:''; flex:1; height:1px; background:rgba(255,255,255,0.07); }
-
-.stButton > button {
-    background: rgba(59,130,246,0.1) !important; color: #3b82f6 !important;
-    border: 1px solid rgba(59,130,246,0.2) !important; border-radius: 8px !important;
-    font-weight: 600 !important;
-}
-.stButton > button:hover { background: rgba(59,130,246,0.2) !important; }
-[data-testid="stAlert"] { border-radius: 10px !important; }
-.stCaption { color: rgba(255,255,255,0.22) !important; font-size: 11px !important; }
-
-/* "Not available" note card explaining data that the EU Data Act API drops */
-.na-note {
-    background: rgba(148,163,184,0.06);
-    border: 1px dashed rgba(148,163,184,0.25);
-    border-radius: 12px;
-    padding: 16px 20px;
-    color: #94a3b8;
-    font-size: 13px;
-    line-height: 1.55;
-}
-.na-note b { color: #cbd5e1; }
-</style>
-""", unsafe_allow_html=True)
+ui.inject_css()
 
 st_autorefresh(interval=300_000, key="trips_refresh")
 
 
-def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
-    return f"""
-    <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
-        {sub_html}
-    </div>"""
-
-
-def format_month(m: str) -> str:
-    y, mo = int(m[:4]), int(m[5:7])
-    return f"{MONTHS_DE[mo]} {y}"
-
-
 @st.cache_data(ttl=300)
 def monthly_km(n: int = 12) -> list:
-    """Kilometres driven per month, derived from the odometer (MAX − MIN).
-
-    The odometer is the only mobility signal the EU Data Act API delivers — there
-    is no GPS position and no per-trip data — so all driving stats on this page
-    are built from it.
-    """
+    """Kilometres driven per month, derived from the odometer (MAX − MIN)."""
     rows = get_conn().execute("""
         SELECT strftime('%Y-%m', timestamp) AS month,
                MIN(CAST(payload AS REAL))   AS first_odo,
@@ -115,6 +36,35 @@ def monthly_km(n: int = 12) -> list:
         {"month": r[0], "km": max(0.0, (r[2] or 0) - (r[1] or 0))}
         for r in rows
     ]
+
+
+@st.cache_data(ttl=300)
+def gps_track(hours: int = 24) -> pd.DataFrame:
+    """Recent GPS track from the polestar location stream.
+
+    lat/lon arrive as separate MQTT messages and the catcher dedupes unchanged
+    payloads, so the two series are paired by nearest timestamp (≤ 2 min).
+    Timestamps in the DB are naive UTC; sqlite's 'now' is UTC as well.
+    """
+    rows = get_conn().execute("""
+        SELECT timestamp, topic, payload FROM messages
+        WHERE (topic LIKE '%/location/lat' OR topic LIKE '%/location/lon')
+          AND timestamp >= datetime('now', ?)
+        ORDER BY timestamp
+    """, (f"-{hours} hours",)).fetchall()
+    lats, lons = [], []
+    for ts, topic, payload in rows:
+        try:
+            v = float(payload)
+        except (ValueError, TypeError):
+            continue
+        (lats if topic.endswith("/lat") else lons).append((pd.Timestamp(ts), v))
+    if not lats or not lons:
+        return pd.DataFrame()
+    dlat = pd.DataFrame(lats, columns=["ts", "latitude"]).sort_values("ts")
+    dlon = pd.DataFrame(lons, columns=["ts", "longitude"]).sort_values("ts")
+    return pd.merge_asof(dlat, dlon, on="ts", direction="nearest",
+                         tolerance=pd.Timedelta("120s")).dropna()
 
 
 # ── Header ────────────────────────────────────────────────────────────────────
@@ -134,18 +84,26 @@ with h2:
 # ── Data ──────────────────────────────────────────────────────────────────────
 odometer,      _ = latest("/odometer")
 vehicle_state, _ = latest(f"{VIN}/state")
+speed,         _ = latest("/location/speed")
+trip_manual,   _ = latest("/trip/manual_km")
+trip_auto,     _ = latest("/trip/auto_km")
+consumption,   _ = latest("drives/primary/consumption")
+consumption_sc,_ = latest("drives/primary/consumption_since_charge")
 km_stats         = monthly_km()
 
-# Status banner (only "parked"/"charging" are ever reported by the EU Data Act API)
 state_banners = {
     "parked":   ("🅿️ Fahrzeug geparkt", "info"),
     "charging": ("⚡ Fahrzeug lädt", "info"),
+    "driving":  ("🚗 Fahrzeug unterwegs", "info"),
 }
 msg, kind = state_banners.get(vehicle_state or "", (f"○ Status: {vehicle_state or 'unbekannt'}", "info"))
+_speed = ui.to_float(speed)
+if vehicle_state == "driving" and _speed:
+    msg += f" · {_speed:.0f} km/h"
 getattr(st, kind)(msg)
 
 # ── Quick Stats ───────────────────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Übersicht</span></div>', unsafe_allow_html=True)
+section("Übersicht")
 
 this_month_key = datetime.now().strftime("%Y-%m")
 km_this_month  = next((s["km"] for s in km_stats if s["month"] == this_month_key), 0.0)
@@ -169,8 +127,29 @@ with q3:
         unsafe_allow_html=True,
     )
 
+# ── Bordcomputer ──────────────────────────────────────────────────────────────
+section("Bordcomputer")
+
+b1, b2, b3, b4 = st.columns(4)
+_tm, _ta = ui.to_float(trip_manual), ui.to_float(trip_auto)
+_c, _csc = ui.to_float(consumption), ui.to_float(consumption_sc)
+with b1:
+    st.markdown(card("🧮 Tripzähler", f"{_tm:,.1f} km".replace(",", ".") if _tm is not None else "—",
+                     sub="Manuell (TM)"), unsafe_allow_html=True)
+with b2:
+    st.markdown(card("🧮 Tripzähler Auto", f"{_ta:,.1f} km".replace(",", ".") if _ta is not None else "—",
+                     sub="Automatik (TA)"), unsafe_allow_html=True)
+with b3:
+    st.markdown(card("⚡ Ø Verbrauch", f"{_c:.1f}" if _c is not None else "—",
+                     sub="kWh/100km lt. Bordcomputer", color=BLUE),
+                unsafe_allow_html=True)
+with b4:
+    st.markdown(card("⚡ Seit Ladung", f"{_csc:.1f}" if _csc is not None else "—",
+                     sub="kWh/100km seit letzter Ladung", color=GREEN),
+                unsafe_allow_html=True)
+
 # ── Monthly distance chart ────────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Gefahrene Kilometer pro Monat</span></div>', unsafe_allow_html=True)
+section("Gefahrene Kilometer pro Monat")
 
 if full_months:
     df = pd.DataFrame(list(reversed(full_months)))   # chronological
@@ -193,18 +172,29 @@ if full_months:
 else:
     st.info("Noch keine Kilometerdaten vorhanden. Sobald sich der Kilometerstand ändert, erscheint hier die monatliche Fahrleistung.")
 
-# ── Unavailable-data notice ───────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Nicht verfügbar</span></div>', unsafe_allow_html=True)
-st.markdown(
-    '<div class="na-note">'
-    'ℹ️ <b>Einzelne Trips, die Standort-Karte und Von/Nach-Orte stehen nicht mehr '
-    'zur Verfügung.</b><br>'
-    'Die neue EU-Data-Act-Schnittstelle liefert keine GPS-Position und meldet den '
-    'Fahrzeugstatus nur etwa alle 15 Minuten – einzelne Fahrten lassen sich damit '
-    'nicht mehr zuverlässig erkennen. Die Fahrleistung wird deshalb aus dem '
-    'Kilometerstand abgeleitet.'
-    '</div>',
-    unsafe_allow_html=True,
-)
+# ── GPS map (Polestar location stream) ────────────────────────────────────────
+section("Standort")
+
+lat_str, lat_ts = latest("/location/lat")
+lon_str, _      = latest("/location/lon")
+track = gps_track(24)
+
+try:
+    cur_lat, cur_lon = float(lat_str), float(lon_str)
+except (TypeError, ValueError):
+    cur_lat = cur_lon = None
+
+if cur_lat is not None and cur_lon is not None:
+    if not track.empty:
+        st.caption(f"Track der letzten 24 h · {len(track)} GPS-Punkte · "
+                   f"letzte Position: {lat_ts or '—'} UTC")
+        st.map(track[["latitude", "longitude"]], size=8, color="#4488ff")
+    else:
+        st.caption(f"Letzte bekannte Position ({lat_ts or '—'} UTC)")
+        st.map(pd.DataFrame({"latitude": [cur_lat], "longitude": [cur_lon]}),
+               size=12, color="#4488ff")
+else:
+    st.info("Noch keine GPS-Position empfangen. Sobald der Polestar-Connector "
+            "Standortdaten liefert, erscheint hier die Karte.")
 
 st.caption(f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · Auto-Refresh alle 5 min")

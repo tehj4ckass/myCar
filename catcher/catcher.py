@@ -9,7 +9,7 @@ MQTT_BROKER = "mosquitto"
 MQTT_PORT = 1883
 MQTT_USER = os.environ.get("MQTT_USER", "")
 MQTT_PASSWORD = os.environ.get("MQTT_PASSWORD", "")
-DB_PATH = "/data/id3_data.db"
+DB_PATH = os.environ.get("DB_PATH", "/data/id3_data.db")
 MAX_CACHE_SIZE = 1000
 
 db_conn = None

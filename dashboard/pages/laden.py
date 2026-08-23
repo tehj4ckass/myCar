@@ -9,75 +9,16 @@ import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
 from db import get_conn, latest
+import ui
+from ui import BLUE, GRAY, GREEN, ORANGE, RED, card, section, val
 
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
-BATTERY_KWH = 58
+# Polestar 2 Long Range Single Motor (MY2027): 82 kWh brutto, 79 kWh netto (nutzbar)
+BATTERY_KWH = 79
 COST_AC = 0.25
 COST_DC = 0.60
 
-st.markdown("""
-<style>
-*, body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif !important; }
-.stApp { background: #080d14 !important; color: #e8edf5; }
-.block-container { padding-top: 1.25rem !important; padding-bottom: 2rem !important; }
-hr { border-color: rgba(255,255,255,0.07) !important; }
-
-.card {
-    background: #0e1520;
-    border-radius: 13px;
-    padding: 22px 24px;
-    border: 1px solid rgba(255,255,255,0.04);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.25);
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    transition: transform 0.18s ease, border-color 0.18s ease;
-}
-.card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.09); }
-.card-label {
-    font-size: 11px; font-weight: 600; letter-spacing: 0.09em;
-    text-transform: uppercase; color: #9ca3af; margin-bottom: 10px;
-}
-.card-value { font-size: 2rem; font-weight: 700; line-height: 1.15; color: #f1f5f9; }
-.card-sub { font-size: 12.5px; color: rgba(255,255,255,0.32); margin-top: 7px; line-height: 1.45; }
-
-[data-testid="metric-container"] {
-    background: #0e1520 !important;
-    border-radius: 12px !important;
-    padding: 16px 20px !important;
-    border: 1px solid rgba(255,255,255,0.04) !important;
-}
-[data-testid="metric-container"] > label {
-    color: #9ca3af !important; font-size: 11px !important;
-    font-weight: 600 !important; text-transform: uppercase !important;
-    letter-spacing: 0.09em !important;
-}
-[data-testid="stMetricValue"] > div {
-    font-size: 1.65rem !important; font-weight: 700 !important; color: #f1f5f9 !important;
-}
-
-.section-rule {
-    display: flex; align-items: center; gap: 12px;
-    margin: 22px 0 14px 0;
-}
-.section-rule span {
-    font-size: 11px; font-weight: 600; letter-spacing: 0.09em;
-    text-transform: uppercase; color: rgba(255,255,255,0.28); white-space: nowrap;
-}
-.section-rule::after { content:''; flex:1; height:1px; background:rgba(255,255,255,0.07); }
-
-.stButton > button {
-    background: rgba(59,130,246,0.1) !important; color: #3b82f6 !important;
-    border: 1px solid rgba(59,130,246,0.2) !important; border-radius: 8px !important;
-    font-weight: 600 !important;
-}
-.stButton > button:hover { background: rgba(59,130,246,0.2) !important; }
-[data-testid="stAlert"] { border-radius: 10px !important; }
-.stCaption { color: rgba(255,255,255,0.22) !important; font-size: 11px !important; }
-[data-testid="stDataFrame"] { border-radius: 12px !important; overflow: hidden !important; }
-</style>
-""", unsafe_allow_html=True)
+ui.inject_css()
 
 st_autorefresh(interval=300_000, key="laden_refresh")
 
@@ -153,7 +94,10 @@ def _build_session(conn, session_start: str, ts_str: str) -> dict | None:
         if v.startswith("charge_type_"):
             v = v[len("charge_type_"):]
         return v
-    types = [_norm_type(r[0]) for r in type_rows if r[0].strip() not in ("invalid", "")]
+    # "none" = kein Kabel (Polestar), "invalid" = VW-Altbestand — beides ist
+    # kein echter Ladetyp und darf die AC/DC-Mehrheitsentscheidung nicht kippen
+    types = [_norm_type(r[0]) for r in type_rows
+             if r[0].strip().lower() not in ("invalid", "none", "")]
     charge_type = max(set(types), key=types.count) if types else "ac"
     rate = COST_DC if "dc" in charge_type else COST_AC
     cost = round(energy * rate, 2) if energy else None
@@ -215,17 +159,6 @@ def detect_sessions():
     return sessions
 
 
-def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
-    return f"""
-    <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
-        {sub_html}
-    </div>"""
-
-
-# ── Header ────────────────────────────────────────────────────────────────────
 h1, h2 = st.columns([9, 1])
 with h1:
     st.markdown(
@@ -242,7 +175,11 @@ with h2:
 
 # ── Fetch current state ───────────────────────────────────────────────────────
 charge_state, _ = latest("charging/state")
+state_raw,    _ = latest("charging/state_raw")     # feinerer Polestar-Status
 charge_power, _ = latest("charging/power")
+charge_amps,  _ = latest("charging/current")
+charge_volts, _ = latest("charging/voltage")
+connector,    _ = latest("charging/connector")
 charge_type,  _ = latest("charging/type")
 est_done,     _ = latest("charging/estimated_date_reached")
 batt_level,   _ = latest("drives/primary/level")
@@ -264,33 +201,44 @@ else:
     st.info("🅿️ Fahrzeug lädt gerade nicht")
 
 # ── Aktueller Zustand ─────────────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Aktueller Zustand</span></div>', unsafe_allow_html=True)
+section("Aktueller Zustand")
 
 c1, c2, c3, c4, c5, c6 = st.columns(6)
 
-state_labels = {
-    "off": "Inaktiv", "charging": "⚡ Lädt", "invalid": "—",
-    "conservation": "🔒 Erhaltung", "readyForCharging": "🟡 Bereit",
-    "charge_state_charging": "⚡ Lädt",
-    "charge_state_charging_hv_battery": "⚡ Lädt",
-    "charge_state_conservation_charging": "⚡ Erhaltung",
-    "charge_state_conserving": "⚡ Erhaltung",
-    "charge_state_ready_for_charging": "🟡 Bereit",
-    "charge_state_not_ready_for_charging": "Inaktiv",
-    "charge_state_charge_purpose_reached_conservation": "Ziel erreicht",
-    "charge_state_charge_purpose_reached_not_charging": "Ziel erreicht",
-    "charge_state_error": "Fehler",
+# Feinere Polestar-Zustände aus charging/state_raw; Fallback: normalisierter state
+_RAW_LABELS = {
+    "charging":              "⚡ Lädt",
+    "smart_charging":        "⚡ Smart-Laden",
+    "smart_charging_paused": "⏸ Smart-Pause",
+    "done":                  "✅ Fertig",
+    "scheduled":             "⏰ Geplant",
+    "idle":                  "Inaktiv",
+    "discharging":           "🔋 Entladen (V2L)",
+    "error":                 "Fehler",
 }
+_STATE_LABELS = {"off": "Inaktiv", "charging": "⚡ Lädt", "invalid": "—"}
+_CONN_SUB = {"connected": "🔌 Angesteckt", "disconnected": "Nicht angesteckt",
+             "fault": "⚠️ Stecker-Fehler"}
 with c1:
-    lc = "#4ade80" if lvl > 20 else "#ffaa00" if lvl > 10 else "#ef4444"
+    lc = GREEN if lvl > 20 else ORANGE if lvl > 10 else RED
     st.markdown(card("🔋 Ladestand", f"{lvl:.0f} %", color=lc), unsafe_allow_html=True)
 with c2:
-    st.markdown(card("Status", state_labels.get((charge_state or "").lower(), html.escape(charge_state) if charge_state else "—")), unsafe_allow_html=True)
+    status_lbl = (_RAW_LABELS.get((state_raw or "").lower())
+                  or _STATE_LABELS.get((charge_state or "").lower())
+                  or (html.escape(charge_state) if charge_state else "—"))
+    type_sub = (charge_type or "").upper() if (charge_type or "").lower() in ("ac", "dc", "wireless") else ""
+    conn_sub = _CONN_SUB.get((connector or "").lower(), "")
+    st.markdown(card("Status", status_lbl,
+                     sub=" · ".join(x for x in (type_sub, conn_sub) if x)),
+                unsafe_allow_html=True)
 with c3:
     pwr_val = f"{float(charge_power):.1f} kW" if charge_power else "—"
-    st.markdown(card("⚡ Leistung", pwr_val, color="#ffaa00" if is_charging else "#f1f5f9"), unsafe_allow_html=True)
+    _a, _v = ui.to_float(charge_amps), ui.to_float(charge_volts)
+    av_sub = f"{_a:.0f} A · {_v:.0f} V" if _a and _v else ""
+    st.markdown(card("⚡ Leistung", pwr_val, sub=av_sub,
+                     color=ORANGE if is_charging else "#f1f5f9"), unsafe_allow_html=True)
 with c4:
-    st.markdown(card("🛣️ Reichweite", f"{float(batt_range):.0f} km" if batt_range else "—", color="#3b82f6"), unsafe_allow_html=True)
+    st.markdown(card("🛣️ Reichweite", f"{float(batt_range):.0f} km" if batt_range else "—", color=BLUE), unsafe_allow_html=True)
 with c5:
     if est_done:
         try:
@@ -318,22 +266,13 @@ if is_charging and target_lvl:
     st.progress(min(lvl / tgt, 1.0))
 
 # ── Ladeeinstellungen ─────────────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Ladeeinstellungen</span></div>', unsafe_allow_html=True)
+section("Ladeeinstellungen")
 
 s1, s2, s3 = st.columns(3)
 with s1:
     st.markdown(card("🎯 Ziel-SoC", f"{float(target_lvl):.0f} %" if target_lvl else "—"), unsafe_allow_html=True)
-_CURRENT_MAP = {"max_charge_current_ac_maximum": "16", "max_charge_current_ac_reduced": "8"}
-def _resolve_current(v):
-    if v is None:
-        return None
-    try:
-        return float(v)
-    except (ValueError, TypeError):
-        mapped = _CURRENT_MAP.get(v.lower())
-        return float(mapped) if mapped else None
 
-_amp = _resolve_current(max_current)
+_amp = ui.to_float(max_current)  # Polestar liefert den Amp-Limit-Wert numerisch
 with s2:
     st.markdown(card("⚡ Max. Strom", f"{_amp:.0f} A" if _amp is not None else "—"), unsafe_allow_html=True)
 with s3:
@@ -343,7 +282,7 @@ with s3:
         st.markdown(card("🔌 Max. AC", "—"), unsafe_allow_html=True)
 
 # ── Timeline Chart ────────────────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Akku-Verlauf &amp; Ladeleistung</span></div>', unsafe_allow_html=True)
+section("Akku-Verlauf &amp; Ladeleistung")
 
 batt_df  = history("drives/primary/level")
 power_df = history("charging/power")
@@ -401,7 +340,7 @@ if not batt_df.empty:
         df_curve = df_curve[df_curve["value_pwr"] > 0] # Only show points where charging was active
         
         if not df_curve.empty:
-            st.markdown('<div class="section-rule"><span>Ladekurve (Leistung vs. SOC)</span></div>', unsafe_allow_html=True)
+            section("Ladekurve (Leistung vs. SOC)")
             fig_curve = go.Figure()
             fig_curve.add_trace(go.Scatter(
                 x=df_curve["value_soc"], y=df_curve["value_pwr"],
@@ -427,7 +366,7 @@ else:
 
 
 # ── Ladesitzungen ─────────────────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Erkannte Ladevorgänge (Seit März 2026)</span></div>', unsafe_allow_html=True)
+section("Erkannte Ladevorgänge (Seit März 2026)")
 
 if sessions:
     rows_disp = []
@@ -514,7 +453,7 @@ if sessions:
         type_counts = pd.DataFrame([s["charge_type"].upper() for s in sessions if s.get("charge_type")], columns=["Typ"])
         if not type_counts.empty:
             st.write("")
-            st.markdown('<div class="section-rule"><span>Verteilung Ladetyp (Seit März 2026)</span></div>', unsafe_allow_html=True)
+            section("Verteilung Ladetyp (Seit März 2026)")
             dist = type_counts["Typ"].value_counts()
             fig3 = go.Figure(go.Pie(
                 labels=dist.index, values=dist.values,

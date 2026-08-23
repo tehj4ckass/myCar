@@ -1,16 +1,24 @@
 import base64
+import os
 import streamlit as st
 import streamlit.components.v1 as components
 
 st.set_page_config(
-    page_title="VW ID.3 Dashboard",
+    page_title="Polestar 2 Dashboard",
     page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
-with open("/app/vw_id3_Mangangrau_Metallic_Schwarz.webp", "rb") as _f:
-    _img_b64 = base64.b64encode(_f.read()).decode()
+# Sidebar-Fahrzeugbild: erstes vorhandenes Bild gewinnt (freigestellter
+# Polestar 2 "Vapour", generiert aus docs/Polestar2_Vapour.png).
+_img_b64 = _img_mime = None
+for _candidate in ("/app/polestar2.webp", "/app/polestar2.png"):
+    if os.path.exists(_candidate):
+        with open(_candidate, "rb") as _f:
+            _img_b64 = base64.b64encode(_f.read()).decode()
+        _img_mime = "image/webp" if _candidate.endswith(".webp") else "image/png"
+        break
 
 # Global sidebar styling injected once here
 st.markdown("""
@@ -123,16 +131,18 @@ st.sidebar.markdown(
     f'</a>',
     unsafe_allow_html=True,
 )
-st.sidebar.markdown(
-    f'<a href="/" target="_self" class="sidebar-header-link">'
-    f'<div class="car-img-wrap"><img src="data:image/webp;base64,{_img_b64}"></div>'
-    f'</a>',
-    unsafe_allow_html=True,
-)
+if _img_b64:
+    st.sidebar.markdown(
+        f'<a href="/" target="_self" class="sidebar-header-link">'
+        f'<div class="car-img-wrap"><img src="data:{_img_mime};base64,{_img_b64}"></div>'
+        f'</a>',
+        unsafe_allow_html=True,
+    )
 
 pg = st.navigation([
     st.Page("pages/uebersicht.py",  title="Übersicht",     icon="🏠", default=True),
     st.Page("pages/laden.py",       title="Ladevorgänge",  icon="🔌"),
     st.Page("pages/trips.py",       title="Fahrleistung",  icon="🛣️"),
+    st.Page("pages/fahrzeug.py",    title="Fahrzeug",      icon="🚙"),
 ])
 pg.run()

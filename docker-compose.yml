@@ -1,0 +1,106 @@
+# myCar stack — Polestar 2 (seit 2026-08)
+#
+# Aktive Services: mosquitto → polestar → sqlite_catcher → dashboard
+# Die VW-Connectoren (eudata, vwcarnet) sind unten auskommentiert erhalten —
+# siehe ARCHIVED.md; die ID.3-Historie liegt in database/id3_data.db.archived-*.
+services:
+  mosquitto:
+    image: eclipse-mosquitto:latest
+    container_name: mycar_mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"
+    environment:
+      - MQTT_USER=${MQTT_USER}
+      - MQTT_PASSWORD=${MQTT_PASSWORD}
+    entrypoint: /mosquitto/config/docker-entrypoint.sh
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf
+      - ./mosquitto/docker-entrypoint.sh:/mosquitto/config/docker-entrypoint.sh
+      - ./mosquitto/data:/mosquitto/data
+      - ./mosquitto/log:/mosquitto/log
+
+  polestar:
+    build: ./polestar
+    container_name: mycar_polestar
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    environment:
+      - TZ=Europe/Vienna
+      - POLESTAR_USERNAME=${POLESTAR_USERNAME}
+      - POLESTAR_PASSWORD=${POLESTAR_PASSWORD}
+      - POLESTAR_VIN=${VIN}
+      - MQTT_USER=${MQTT_USER}
+      - MQTT_PASSWORD=${MQTT_PASSWORD}
+      - POLL_INTERVAL_SECONDS=600
+      # Live-Streams (Echtzeit-Ladekurven & GPS). Leer setzen, falls sich
+      # herausstellt, dass die Longlived-Streams die 12V-Batterie belasten.
+      - POLESTAR_STREAMS=battery,location,odometer
+      - TOKEN_STORE_PATH=/state/tokens.json
+      - ABRP_TOKEN=${ABRP_TOKEN}
+      - ABRP_API_KEY=${ABRP_API_KEY}
+    volumes:
+      - ./polestar/state:/state
+
+  sqlite_catcher:
+    build: ./catcher
+    container_name: mycar_sqlite_catcher
+    restart: unless-stopped
+    depends_on:
+      - mosquitto
+    environment:
+      - MQTT_USER=${MQTT_USER}
+      - MQTT_PASSWORD=${MQTT_PASSWORD}
+      # Frische DB für den Polestar — die ID.3-Daten (id3_data.db*) bleiben
+      # unangetastet daneben liegen, damit sich die Odometer-/SoC-Historien
+      # zweier Fahrzeuge nicht vermischen.
+      - DB_PATH=/data/polestar_data.db
+    volumes:
+      - ./database:/data
+
+  dashboard:
+    build: ./dashboard
+    container_name: mycar_dashboard
+    restart: unless-stopped
+    ports:
+      - "8502:8501"
+    environment:
+      - VIN=${VIN}
+      - DB_PATH=/data/polestar_data.db
+    volumes:
+      - ./database:/data:ro
+      - ./dashboard:/app
+
+# ── Archivierte VW-ID.3-Connectoren (nicht löschen — siehe ARCHIVED.md) ────────
+#  eudata:
+#    build: ./eudata
+#    container_name: id3_eudata
+#    restart: unless-stopped
+#    depends_on:
+#      - mosquitto
+#    environment:
+#      - TZ=Europe/Vienna
+#      - VW_USERNAME=${VW_USERNAME}
+#      - VW_PASSWORD=${VW_PASSWORD}
+#      - MQTT_USER=${MQTT_USER}
+#      - MQTT_PASSWORD=${MQTT_PASSWORD}
+#      - POLL_INTERVAL_SECONDS=900
+#      - ABRP_TOKEN=${ABRP_TOKEN}
+#      - ABRP_API_KEY=${ABRP_API_KEY}
+#
+#  vwcarnet:
+#    build: ./vwcarnet
+#    container_name: id3_vwcarnet
+#    restart: unless-stopped
+#    depends_on:
+#      - mosquitto
+#    environment:
+#      - TZ=Europe/Vienna
+#      - VW_USERNAME=${VW_USERNAME}
+#      - VW_PASSWORD=${VW_PASSWORD}
+#      - MQTT_USER=${MQTT_USER}
+#      - MQTT_PASSWORD=${MQTT_PASSWORD}
+#      - ABRP_TOKEN=${ABRP_TOKEN}
+#      - ABRP_API_KEY=${ABRP_API_KEY}
+#      - POLL_INTERVAL_SECONDS=300

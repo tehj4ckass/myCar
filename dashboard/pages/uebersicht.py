@@ -9,220 +9,24 @@ import streamlit as st
 from streamlit_autorefresh import st_autorefresh
 
 from db import get_conn, latest
+import ui
+from ui import BLUE, GRAY, GREEN, ORANGE, RED, card, format_month, gauge_card, section, val
 
 VIN         = os.environ.get("VIN", "YOUR_VIN_HERE")
-BATTERY_KWH = 58
+# Polestar 2 Long Range Single Motor (MY2027): 82 kWh brutto, 79 kWh netto.
+# SoC bezieht sich auf die nutzbare (netto) Kapazität, daher 79.
+BATTERY_KWH = 79
 COST_AC     = 0.25
 COST_DC     = 0.60
 # Usable capacity drops ~0.3 %/°C below 25 °C (temporary, not degradation) —
 # used to normalize per-session SoH estimates to a 25 °C reference.
 TEMP_COEFF  = 0.003
 
-MONTHS_DE = {
-    1: "Januar", 2: "Februar", 3: "März",     4: "April",
-    5: "Mai",    6: "Juni",    7: "Juli",      8: "August",
-    9: "September", 10: "Oktober", 11: "November", 12: "Dezember",
-}
 
-st.markdown("""
-<style>
-*, body { font-family: system-ui, -apple-system, 'Segoe UI', sans-serif !important; }
-.stApp { background: #080d14 !important; color: #e8edf5; }
-.block-container { padding-top: 1.25rem !important; padding-bottom: 2rem !important; }
-hr { border-color: rgba(255,255,255,0.07) !important; }
 
-.card {
-    background: #0e1520;
-    border-radius: 13px;
-    padding: 22px 24px;
-    border: 1px solid rgba(255,255,255,0.04);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.25);
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    transition: transform 0.18s ease, border-color 0.18s ease;
-}
-.card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.09); }
-
-.card-label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: #9ca3af;
-    margin-bottom: 10px;
-}
-.card-value {
-    font-size: 2rem;
-    font-weight: 700;
-    line-height: 1.15;
-    color: #f1f5f9;
-}
-.card-sub {
-    font-size: 12.5px;
-    color: rgba(255,255,255,0.32);
-    margin-top: 7px;
-    line-height: 1.45;
-}
-
-.gauge-card {
-    background: #0e1520;
-    border-radius: 13px;
-    padding: 24px;
-    border: 1px solid rgba(255,255,255,0.04);
-    box-shadow: 0 4px 24px rgba(0,0,0,0.25);
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    transition: transform 0.18s ease, border-color 0.18s ease;
-}
-.gauge-card:hover { transform: translateY(-2px); border-color: rgba(255,255,255,0.09); }
-.gauge-label {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: #9ca3af;
-    margin-bottom: 14px;
-    align-self: flex-start;
-}
-.gauge-sub {
-    font-size: 13px;
-    color: rgba(255,255,255,0.32);
-    margin-top: 10px;
-}
-
-.status-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 13px;
-    border-radius: 20px;
-    font-size: 12.5px;
-    font-weight: 600;
-    line-height: 1;
-}
-.pill-green  { background: rgba(74,222,128,0.1);  color: #4ade80; border: 1px solid rgba(74,222,128,0.2); }
-.pill-orange { background: rgba(255,170,0,0.1);   color: #ffaa00; border: 1px solid rgba(255,170,0,0.2); }
-.pill-blue   { background: rgba(59,130,246,0.1);  color: #3b82f6; border: 1px solid rgba(59,130,246,0.2); }
-.pill-gray   { background: rgba(156,163,175,0.1); color: #9ca3af; border: 1px solid rgba(156,163,175,0.2); }
-
-.section-rule {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 22px 0 14px 0;
-}
-.section-rule span {
-    font-size: 11px;
-    font-weight: 600;
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
-    color: rgba(255,255,255,0.28);
-    white-space: nowrap;
-}
-.section-rule::after {
-    content: '';
-    flex: 1;
-    height: 1px;
-    background: rgba(255,255,255,0.07);
-}
-
-/* Tabs styling */
-[data-testid="stTabs"] [data-testid="stTab"] {
-    background: transparent !important;
-    border-radius: 8px 8px 0 0 !important;
-    color: #9ca3af !important;
-    font-size: 13px !important;
-    font-weight: 600 !important;
-}
-[data-testid="stTabs"] [aria-selected="true"] {
-    color: #f1f5f9 !important;
-    border-bottom: 2px solid #3b82f6 !important;
-}
-
-.stButton > button {
-    background: rgba(59,130,246,0.1) !important;
-    color: #3b82f6 !important;
-    border: 1px solid rgba(59,130,246,0.2) !important;
-    border-radius: 8px !important;
-    font-weight: 600 !important;
-    font-size: 13px !important;
-    transition: all 0.15s !important;
-    padding: 6px 14px !important;
-}
-.stButton > button:hover {
-    background: rgba(59,130,246,0.2) !important;
-    border-color: rgba(59,130,246,0.35) !important;
-}
-.stCaption { color: rgba(255,255,255,0.22) !important; font-size: 11px !important; }
-[data-testid="stAlert"] { border-radius: 10px !important; }
-</style>
-""", unsafe_allow_html=True)
+ui.inject_css()
 
 st_autorefresh(interval=300_000, key="auto_refresh")
-
-
-def val(v, fmt=None, fallback="—"):
-    if v is None:
-        return fallback
-    try:
-        return fmt(v) if fmt else v
-    except Exception:
-        return fallback
-
-
-def card(label, value, sub="", color="#f1f5f9"):
-    sub_html = f'<div class="card-sub">{sub}</div>' if sub else ""
-    return f"""
-    <div class="card">
-        <div class="card-label">{label}</div>
-        <div class="card-value" style="color:{color};">{value}</div>
-        {sub_html}
-    </div>"""
-
-
-def gauge_card(label, pct, sub=""):
-    pct = max(0, min(100, float(pct)))
-    color = "#4ade80" if pct > 20 else "#ffaa00" if pct > 10 else "#ef4444"
-
-    r = 46
-    circ = 2 * 3.14159265 * r
-    arc  = circ * 0.75
-    gap  = circ - arc
-    filled = pct / 100 * arc
-
-    svg = f"""
-    <svg viewBox="0 0 120 110" style="width:100%;max-width:190px;height:auto;display:block;margin:0 auto;">
-      <circle cx="60" cy="62" r="{r}" fill="none"
-        stroke="rgba(255,255,255,0.06)" stroke-width="11" stroke-linecap="round"
-        stroke-dasharray="{arc:.2f} {gap:.2f}" transform="rotate(-225 60 62)"/>
-      <circle cx="60" cy="62" r="{r}" fill="none"
-        stroke="{color}" stroke-width="11" stroke-linecap="round"
-        stroke-dasharray="{filled:.2f} {circ - filled:.2f}" transform="rotate(-225 60 62)"/>
-      <text x="60" y="57" text-anchor="middle"
-        fill="{color}" font-size="26" font-weight="700"
-        font-family="system-ui,-apple-system,sans-serif">{int(pct)}%</text>
-      <text x="60" y="72" text-anchor="middle"
-        fill="rgba(255,255,255,0.28)" font-size="8" font-weight="600"
-        font-family="system-ui,-apple-system,sans-serif" letter-spacing="0.12em">AKKU</text>
-    </svg>"""
-
-    sub_html = f'<div class="gauge-sub">{sub}</div>' if sub else ""
-    return f"""
-    <div class="gauge-card">
-        <div class="gauge-label">{label}</div>
-        {svg}
-        {sub_html}
-    </div>"""
-
-
-def format_month(m: str) -> str:
-    y, mo = int(m[:4]), int(m[5:7])
-    return f"{MONTHS_DE[mo]} {y}"
 
 
 @st.cache_data(ttl=300)
@@ -241,6 +45,7 @@ def charge_sessions() -> list:
            OR topic LIKE '%charging/power'
            OR topic LIKE '%drives/primary/level'
            OR topic LIKE '%battery/temperature%'
+           OR topic LIKE '%/outside_temperature'
         ORDER BY timestamp ASC
     """).fetchall()
 
@@ -334,7 +139,10 @@ def charge_sessions() -> list:
             except Exception:
                 pass
 
-        elif "battery/temperature" in topic:
+        # Polestar liefert keine Batterietemperatur — die Außentemperatur dient
+        # als Proxy für die Pack-Temperatur zu Ladebeginn (gut genug für die
+        # 25-°C-Normierung, solange das Auto vor dem Laden draußen stand).
+        elif "battery/temperature" in topic or topic.endswith("/outside_temperature"):
             try:
                 t = float(payload)
                 last_temp = t
@@ -361,10 +169,11 @@ def monthly_stats(n: int = 6) -> list:
     """, (n,)).fetchall()
     km_by_month = {r[0]: max(0.0, (r[2] or 0) - (r[1] or 0)) for r in odo_rows}
 
-    # NOTE: Per-trip counting and drive-energy-from-SOC used to live here, but the
-    # EU Data Act API only reports once per ~15 min and never emits a "driving"
-    # state (see eudata/connector.py) — so trip detection is impossible. Monthly
-    # consumption is instead estimated from charged energy ÷ distance below.
+    # NOTE: Per-trip counting and drive-energy-from-SOC used to live here, but
+    # died with the VW EU Data Act API (15-min polling, no "driving" state).
+    # Monthly consumption is instead estimated from charged energy ÷ distance
+    # below. The Polestar connector does emit "driving" plus live GPS/odometer
+    # streams, so real per-trip stats could be rebuilt from that data later.
 
     energy_by_month: dict = {}
     cost_by_month:   dict = {}
@@ -420,6 +229,10 @@ charge_power, _ = latest("charging/power")
 target_lvl,   _ = latest("charging/settings/target_level")
 max_current,  _ = latest("charging/settings/maximum_current")
 est_done,     _ = latest("charging/estimated_date_reached")
+connector,    _ = latest("charging/connector")           # connected | disconnected | fault
+out_temp,     _ = latest("/outside_temperature")
+climate_st,   _ = latest("climatization/state")          # idle | active | heater_active | …
+lock_state,   _ = latest("exterior/lock")                # locked | unlocked
 
 # ── API status ────────────────────────────────────────────────────────────────
 def _api_status(api_status: str | None, api_status_ts: str | None, last_data_ts: str | None):
@@ -462,21 +275,9 @@ def _api_status(api_status: str | None, api_status_ts: str | None, last_data_ts:
 
 api_dot, api_label = _api_status(api_status, api_status_ts, last_data_ts)
 
-# Data freshness (minutes since last successful fetch). The connector hardcodes
-# connection_state="reachable" on every poll, so it can't be trusted to reflect
-# whether the car is actually reporting — derive "online" from data age instead.
-def _age_minutes(ts: str | None):
-    if not ts:
-        return None
-    try:
-        dt = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-        if dt.tzinfo is None:
-            dt = dt.replace(tzinfo=timezone.utc)
-        return (datetime.now(timezone.utc) - dt).total_seconds() / 60
-    except Exception:
-        return None
-
-_data_age = _age_minutes(last_data_ts)
+# Data freshness (minutes since last successful fetch) — "online" is derived
+# from data age, not from connection_state (which lags a full poll cycle).
+_data_age = ui.age_minutes(last_data_ts)
 is_online = _data_age is not None and _data_age < 60
 
 try:
@@ -497,7 +298,7 @@ is_charging = (charge_state or "").strip().lower() in _ACTIVE_CHARGE_STATES
 # Escape values that originate from MQTT payloads (vehicle nickname, raw state)
 # before injecting them into unsafe_allow_html markup, to prevent stored-HTML/JS
 # injection via a crafted MQTT message.
-vehicle_label = html.escape(name) if name else "VW ID.3"
+vehicle_label = html.escape(name) if name else "Polestar 2"
 if is_charging:
     pill = '<span class="status-pill pill-orange">⚡ Lädt</span>'
 elif is_online:
@@ -531,8 +332,9 @@ st.markdown('<div style="margin-bottom:12px;"></div>', unsafe_allow_html=True)
 c_gauge, c_range, c_odo, c_state = st.columns([1.6, 1, 1, 1])
 
 with c_gauge:
-    range_sub = val(batt_range, lambda v: f"⬤ {float(v):.0f} km Reichweite")
-    st.markdown(gauge_card("🔋 Akkustand", lvl, sub=range_sub), unsafe_allow_html=True)
+    # Range steht schon als eigene Karte daneben — hier die absolute Energie
+    kwh_sub = f"≈ {lvl / 100 * BATTERY_KWH:.0f} von {BATTERY_KWH} kWh" if batt_level else ""
+    st.markdown(gauge_card("🔋 Akkustand", lvl, sub=kwh_sub), unsafe_allow_html=True)
 
 with c_range:
     st.markdown(
@@ -552,46 +354,36 @@ with c_odo:
 
 with c_state:
     state_map = {
-        "parked":       ("🅿️ Geparkt",    "#9ca3af"),
-        "driving":      ("🚗 Unterwegs",  "#4ade80"),
-        "charging":     ("⚡ Lädt",        "#ffaa00"),
-        "ignition_on":  ("🔑 Zündung an", "#3b82f6"),
+        "parked":       ("🅿️ Geparkt",    GRAY),
+        "driving":      ("🚗 Unterwegs",  GREEN),
+        "charging":     ("⚡ Lädt",        ORANGE),
+        "ignition_on":  ("🔑 Zündung an", BLUE),
     }
-    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {html.escape(vehicle_state) if vehicle_state else '—'}", "#9ca3af"))
-    st.markdown(card("🚦 Status", s_val, color=s_col), unsafe_allow_html=True)
+    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {html.escape(vehicle_state) if vehicle_state else '—'}", GRAY))
+    lock_sub = {"locked": "🔒 Verriegelt", "unlocked": "🔓 Nicht verriegelt"}.get(
+        (lock_state or "").lower(), "")
+    st.markdown(card("🚦 Status", s_val, sub=lock_sub, color=s_col), unsafe_allow_html=True)
 
 st.write("")
 
-# ── Row 2: Charging ───────────────────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Aktuell</span></div>', unsafe_allow_html=True)
+# ── Row 2: Aktuell ────────────────────────────────────────────────────────────
+section("Aktuell")
 
-c_chg, c_empty = st.columns([2, 1])
+c_chg, c_temp, c_clim = st.columns([2, 1, 1])
 
-_CHARGE_LABELS = {
-    "charging": "⚡ Lädt", "off": "Inaktiv", "invalid": "—",
-    "charge_state_charging": "⚡ Lädt",
-    "charge_state_charging_hv_battery": "⚡ Lädt",
-    "charge_state_conservation_charging": "⚡ Erhaltung",
-    "charge_state_conserving": "⚡ Erhaltung",
-    "charge_state_ready_for_charging": "Bereit",
-    "charge_state_not_ready_for_charging": "Inaktiv",
-    "charge_state_charge_purpose_reached_conservation": "Ziel erreicht",
-    "charge_state_charge_purpose_reached_not_charging": "Ziel erreicht",
-    "charge_state_error": "Fehler",
-}
-_CURRENT_MAP_UI = {"max_charge_current_ac_maximum": "16", "max_charge_current_ac_reduced": "8"}
-def _resolve_amp(v):
-    if v is None: return None
-    try: return float(v)
-    except (ValueError, TypeError):
-        m = _CURRENT_MAP_UI.get((v or "").lower()); return float(m) if m else None
+_CHARGE_LABELS = {"charging": "⚡ Lädt", "off": "Inaktiv", "invalid": "—"}
+_CONNECTOR_LABELS = {"connected": "🔌 Angesteckt", "disconnected": "Nicht angesteckt",
+                     "fault": "⚠️ Stecker-Fehler"}
 
 with c_chg:
     pwr     = val(charge_power, lambda v: f"{float(v):.1f} kW")
     tgt     = val(target_lvl,   lambda v: f"Ziel {float(v):.0f}%")
     cs      = _CHARGE_LABELS.get((charge_state or "").lower(), "—")
-    _amp    = _resolve_amp(max_current)
+    _amp    = ui.to_float(max_current)
     chg_sub = f"{tgt} · Max {_amp:.0f} A" if _amp is not None else tgt
+    conn_lbl = _CONNECTOR_LABELS.get((connector or "").lower())
+    if conn_lbl:
+        chg_sub = f"{conn_lbl} · {chg_sub}" if chg_sub else conn_lbl
     if est_done and is_charging:
         try:
             done_dt   = datetime.fromisoformat(est_done)
@@ -601,15 +393,36 @@ with c_chg:
                 chg_sub += f" · ⏱ fertig in {label}"
         except Exception:
             pass
-    chg_color = "#ffaa00" if is_charging else "#9ca3af"
+    chg_color = ORANGE if is_charging else GRAY
     st.markdown(card("⚡ Laden", f"{cs} · {pwr}", sub=chg_sub, color=chg_color), unsafe_allow_html=True)
 
+with c_temp:
+    _t = ui.to_float(out_temp)
+    st.markdown(
+        card("🌡️ Außentemperatur",
+             f"{_t:.1f} °C" if _t is not None else "—",
+             sub="Vom Fahrzeug gemeldet",
+             color=BLUE if _t is not None and _t < 5 else "#f1f5f9"),
+        unsafe_allow_html=True,
+    )
 
+with c_clim:
+    _CLIMATE_SHORT = {
+        "idle": ("Aus", GRAY), "active": ("Aktiv", GREEN),
+        "active_with_precleaning": ("Aktiv", GREEN),
+        "precleaning_only": ("Vorreinigung", BLUE),
+        "heater_active": ("Heizung", ORANGE),
+        "start_attempt": ("Startet …", BLUE),
+        "start_after_delay": ("Start verzögert", BLUE),
+        "external_power_only": ("Nur Netzstrom", GRAY),
+    }
+    cl_lbl, cl_col = _CLIMATE_SHORT.get((climate_st or "").lower(), ("—", "#f1f5f9"))
+    st.markdown(card("❄️ Klimatisierung", cl_lbl, color=cl_col), unsafe_allow_html=True)
 
 st.write("")
 
 # ── Row 3: Monatliche Statistiken ─────────────────────────────────────────────
-st.markdown('<div class="section-rule"><span>Monatliche Statistiken</span></div>', unsafe_allow_html=True)
+section("Monatliche Statistiken")
 
 stats = monthly_stats()
 
@@ -667,7 +480,7 @@ else:
 
 # ── Batterie-Gesundheit: SoH-Trend & Degradation ──────────────────────────────
 st.write("")
-st.markdown('<div class="section-rule"><span>Batterie-Gesundheit &amp; Degradation</span></div>', unsafe_allow_html=True)
+section("Batterie-Gesundheit &amp; Degradation")
 
 soh_df = pd.DataFrame([s for s in charge_sessions() if s["soh_raw"] is not None])
 

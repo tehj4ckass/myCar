@@ -1,4 +1,10 @@
-# myCar — ARCHIVED (2026-07-08)
+# myCar — VW-ID.3-Stack ARCHIVED (2026-07-08)
+
+> **Update 2026-08-23:** Der Stack wurde für den Polestar 2 wiederbelebt
+> (neuer Connector `polestar/`, frische DB `database/polestar_data.db`).
+> Dieses Dokument beschreibt nur noch das VW-ID.3-Archiv; die alten
+> eudata/vwcarnet-Services liegen auskommentiert in `docker-compose.yml`,
+> die Original-Compose-Datei der VW-Ära in `docker-compose.yml.archived`.
 
 ## Grund
 

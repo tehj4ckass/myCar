@@ -1,7 +1,8 @@
+import os
 import sqlite3
 import streamlit as st
 
-DB_PATH = "/data/id3_data.db"
+DB_PATH = os.environ.get("DB_PATH", "/data/polestar_data.db")
 
 @st.cache_resource
 def get_conn():
