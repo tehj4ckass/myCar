@@ -10,7 +10,7 @@ from streamlit_autorefresh import st_autorefresh
 
 from db import get_conn, latest
 import ui
-from ui import BLUE, GRAY, GREEN, ORANGE, RED, card, section, val
+from ui import ACCENT, RED, TEXT, card, section
 
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
 # Polestar 2 Long Range Single Motor (MY2027): 82 kWh brutto, 79 kWh netto (nutzbar)
@@ -161,10 +161,7 @@ def detect_sessions():
 
 h1, h2 = st.columns([9, 1])
 with h1:
-    st.markdown(
-        '<h1 style="font-size:1.6rem;font-weight:700;color:#f1f5f9;padding:4px 0 16px 0;">🔌 Ladevorgänge</h1>',
-        unsafe_allow_html=True,
-    )
+    ui.page_header("Ladevorgänge")
 with h2:
     st.write("")
     if st.button("↺"):
@@ -196,9 +193,9 @@ is_charging = _is_active(charge_state or "")
 # Status banner
 if is_charging:
     pwr = float(charge_power) if charge_power else 0
-    st.success(f"⚡ Fahrzeug lädt · **{pwr:.1f} kW**")
+    ui.banner(f"Fahrzeug lädt · {pwr:.1f} kW", accent=True)
 else:
-    st.info("🅿️ Fahrzeug lädt gerade nicht")
+    ui.banner("Fahrzeug lädt gerade nicht")
 
 # ── Aktueller Zustand ─────────────────────────────────────────────────────────
 section("Aktueller Zustand")
@@ -207,21 +204,21 @@ c1, c2, c3, c4, c5, c6 = st.columns(6)
 
 # Feinere Polestar-Zustände aus charging/state_raw; Fallback: normalisierter state
 _RAW_LABELS = {
-    "charging":              "⚡ Lädt",
-    "smart_charging":        "⚡ Smart-Laden",
-    "smart_charging_paused": "⏸ Smart-Pause",
-    "done":                  "✅ Fertig",
-    "scheduled":             "⏰ Geplant",
+    "charging":              "Lädt",
+    "smart_charging":        "Smart-Laden",
+    "smart_charging_paused": "Smart-Pause",
+    "done":                  "Fertig",
+    "scheduled":             "Geplant",
     "idle":                  "Inaktiv",
-    "discharging":           "🔋 Entladen (V2L)",
+    "discharging":           "Entladen (V2L)",
     "error":                 "Fehler",
 }
-_STATE_LABELS = {"off": "Inaktiv", "charging": "⚡ Lädt", "invalid": "—"}
-_CONN_SUB = {"connected": "🔌 Angesteckt", "disconnected": "Nicht angesteckt",
-             "fault": "⚠️ Stecker-Fehler"}
+_STATE_LABELS = {"off": "Inaktiv", "charging": "Lädt", "invalid": "—"}
+_CONN_SUB = {"connected": "Angesteckt", "disconnected": "Nicht angesteckt",
+             "fault": "Stecker-Fehler"}
 with c1:
-    lc = GREEN if lvl > 20 else ORANGE if lvl > 10 else RED
-    st.markdown(card("🔋 Ladestand", f"{lvl:.0f} %", color=lc), unsafe_allow_html=True)
+    lc = TEXT if lvl > 20 else ACCENT if lvl > 10 else RED
+    st.markdown(card("Ladestand", f"{lvl:.0f} %", color=lc), unsafe_allow_html=True)
 with c2:
     status_lbl = (_RAW_LABELS.get((state_raw or "").lower())
                   or _STATE_LABELS.get((charge_state or "").lower())
@@ -235,10 +232,10 @@ with c3:
     pwr_val = f"{float(charge_power):.1f} kW" if charge_power else "—"
     _a, _v = ui.to_float(charge_amps), ui.to_float(charge_volts)
     av_sub = f"{_a:.0f} A · {_v:.0f} V" if _a and _v else ""
-    st.markdown(card("⚡ Leistung", pwr_val, sub=av_sub,
-                     color=ORANGE if is_charging else "#f1f5f9"), unsafe_allow_html=True)
+    st.markdown(card("Leistung", pwr_val, sub=av_sub,
+                     color=ACCENT if is_charging else TEXT), unsafe_allow_html=True)
 with c4:
-    st.markdown(card("🛣️ Reichweite", f"{float(batt_range):.0f} km" if batt_range else "—", color=BLUE), unsafe_allow_html=True)
+    st.markdown(card("Reichweite", f"{float(batt_range):.0f} km" if batt_range else "—"), unsafe_allow_html=True)
 with c5:
     if est_done:
         try:
@@ -246,20 +243,20 @@ with c5:
             mins_left = int((done_dt - datetime.now(timezone.utc)).total_seconds() / 60)
             if mins_left > 0:
                 eta = f"{mins_left//60}h {mins_left%60}min" if mins_left >= 60 else f"{mins_left} min"
-                st.markdown(card("⏱ Fertig in", eta), unsafe_allow_html=True)
+                st.markdown(card("Fertig in", eta), unsafe_allow_html=True)
             else:
-                st.markdown(card("⏱ Letzte Ladung", done_dt.strftime("%d.%m. %H:%M")), unsafe_allow_html=True)
+                st.markdown(card("Letzte Ladung", done_dt.strftime("%d.%m. %H:%M")), unsafe_allow_html=True)
         except Exception:
-            st.markdown(card("⏱ ETA", est_done[:16]), unsafe_allow_html=True)
+            st.markdown(card("ETA", est_done[:16]), unsafe_allow_html=True)
     else:
-        st.markdown(card("⏱ ETA", "—"), unsafe_allow_html=True)
+        st.markdown(card("ETA", "—"), unsafe_allow_html=True)
 with c6:
     if target_lvl:
         tgt_f = float(target_lvl)
         remaining = max(tgt_f - lvl, 0) * BATTERY_KWH / 100
-        st.markdown(card("⚡ Noch bis Ziel", f"{remaining:.1f} kWh", sub=f"Bis {tgt_f:.0f}%"), unsafe_allow_html=True)
+        st.markdown(card("Noch bis Ziel", f"{remaining:.1f} kWh", sub=f"Bis {tgt_f:.0f}%"), unsafe_allow_html=True)
     else:
-        st.markdown(card("⚡ Noch bis Ziel", "—"), unsafe_allow_html=True)
+        st.markdown(card("Noch bis Ziel", "—"), unsafe_allow_html=True)
 
 if is_charging and target_lvl:
     tgt = float(target_lvl)
@@ -270,16 +267,16 @@ section("Ladeeinstellungen")
 
 s1, s2, s3 = st.columns(3)
 with s1:
-    st.markdown(card("🎯 Ziel-SoC", f"{float(target_lvl):.0f} %" if target_lvl else "—"), unsafe_allow_html=True)
+    st.markdown(card("Ziel-SoC", f"{float(target_lvl):.0f} %" if target_lvl else "—"), unsafe_allow_html=True)
 
 _amp = ui.to_float(max_current)  # Polestar liefert den Amp-Limit-Wert numerisch
 with s2:
-    st.markdown(card("⚡ Max. Strom", f"{_amp:.0f} A" if _amp is not None else "—"), unsafe_allow_html=True)
+    st.markdown(card("Max. Strom", f"{_amp:.0f} A" if _amp is not None else "—"), unsafe_allow_html=True)
 with s3:
     if _amp is not None:
-        st.markdown(card("🔌 Max. AC", f"{1.732 * 230 * _amp / 1000:.1f} kW"), unsafe_allow_html=True)
+        st.markdown(card("Max. AC", f"{1.732 * 230 * _amp / 1000:.1f} kW"), unsafe_allow_html=True)
     else:
-        st.markdown(card("🔌 Max. AC", "—"), unsafe_allow_html=True)
+        st.markdown(card("Max. AC", "—"), unsafe_allow_html=True)
 
 # ── Timeline Chart ────────────────────────────────────────────────────────────
 section("Akku-Verlauf &amp; Ladeleistung")
@@ -292,38 +289,31 @@ if not batt_df.empty:
     fig = make_subplots(specs=[[{"secondary_y": True}]])
     fig.add_trace(go.Scatter(
         x=batt_df["timestamp"], y=batt_df["value"], name="Ladestand (%)",
-        fill="tozeroy", line=dict(color="#00cc88", width=2),
-        fillcolor="rgba(0,204,136,0.10)",
+        fill="tozeroy", line=dict(color=ui.C_PRIMARY, width=1.5),
+        fillcolor="rgba(255,255,255,0.04)",
         hovertemplate="%{y:.0f}%<extra>Ladestand</extra>",
     ), secondary_y=False)
     if target_lvl:
-        fig.add_hline(y=float(target_lvl), line_dash="dash",
-                      line_color="rgba(100,149,255,0.6)", line_width=1.5,
+        fig.add_hline(y=float(target_lvl), line_dash="dot",
+                      line_color=ui.C_DIM, line_width=1,
                       annotation_text=f"Ziel {float(target_lvl):.0f}%",
-                      annotation_font_color="rgba(100,149,255,0.9)",
+                      annotation_font_color=ui.FAINT,
                       secondary_y=False)
     if not power_df.empty and power_df["value"].max() > 0:
         fig.add_trace(go.Scatter(
             x=power_df["timestamp"], y=power_df["value"], name="Ladeleistung (kW)",
-            line=dict(color="#ffaa00", width=2, dash="dot"),
+            line=dict(color=ACCENT, width=1.5),
             hovertemplate="%{y:.1f} kW<extra>Leistung</extra>",
         ), secondary_y=True)
     for s in sessions:
         fig.add_vrect(x0=s["start"], x1=s["end"],
-                      fillcolor="rgba(255,170,0,0.07)", layer="below",
-                      line_width=0.5, line_color="rgba(255,170,0,0.25)")
-    fig.update_layout(
-        height=380, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        hovermode="x unified", margin=dict(t=10, b=0),
-        font=dict(color="#9ca3af", size=11),
-        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1,
-                    bgcolor="rgba(14,21,32,0.8)", bordercolor="rgba(255,255,255,0.07)", borderwidth=1),
-    )
-    fig.update_yaxes(title_text="Ladestand (%)", range=[0, 105],
-                     gridcolor="rgba(255,255,255,0.05)", zeroline=False, secondary_y=False)
+                      fillcolor="rgba(213,164,88,0.05)", layer="below",
+                      line_width=0)
+    ui.style_chart(fig, height=380)
+    fig.update_layout(hovermode="x unified")
+    fig.update_yaxes(title_text="Ladestand (%)", range=[0, 105], secondary_y=False)
     fig.update_yaxes(title_text="Leistung (kW)", rangemode="tozero",
-                     gridcolor="rgba(255,255,255,0.03)", secondary_y=True)
-    fig.update_xaxes(gridcolor="rgba(255,255,255,0.04)")
+                     gridcolor="rgba(0,0,0,0)", secondary_y=True)
     st.plotly_chart(fig, use_container_width=True)
     
     # ── Charging Curve (Power vs SoC) ─────────────────────────────────────────
@@ -342,24 +332,17 @@ if not batt_df.empty:
         if not df_curve.empty:
             section("Ladekurve (Leistung vs. SOC)")
             fig_curve = go.Figure()
+            # Leistung steht bereits auf der Y-Achse — ein Farbverlauf würde
+            # dieselbe Information doppelt kodieren, daher eine ruhige Farbe.
             fig_curve.add_trace(go.Scatter(
                 x=df_curve["value_soc"], y=df_curve["value_pwr"],
                 mode="markers",
-                marker=dict(
-                    size=8,
-                    color=df_curve["value_pwr"],
-                    colorscale="Viridis",
-                    showscale=True,
-                    colorbar=dict(title="kW", thickness=15, len=0.8)
-                ),
+                marker=dict(size=5, color=ACCENT, opacity=0.65),
                 hovertemplate="SOC: %{x}%<br>Leistung: %{y:.1f} kW<extra></extra>"
             ))
-            fig_curve.update_layout(
-                height=350, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(t=10, b=0), font=dict(color="#9ca3af", size=11),
-                xaxis=dict(title="Ladestand (%)", range=[0, 100], gridcolor="rgba(255,255,255,0.05)"),
-                yaxis=dict(title="Leistung (kW)", rangemode="tozero", gridcolor="rgba(255,255,255,0.05)"),
-            )
+            ui.style_chart(fig_curve, height=350)
+            fig_curve.update_xaxes(title_text="Ladestand (%)", range=[0, 100])
+            fig_curve.update_yaxes(title_text="Leistung (kW)", rangemode="tozero")
             st.plotly_chart(fig_curve, use_container_width=True)
 else:
     st.info("Noch keine Akkudaten in der Datenbank.")
@@ -390,10 +373,10 @@ if sessions:
 
     st.write("")
     m1, m2, m3, m4 = st.columns(4)
-    with m1: st.markdown(card("📋 Ladevorgänge", str(len(sessions)), sub="Seit März 2026"), unsafe_allow_html=True)
-    with m2: st.markdown(card("⚡ Gesamt geladen", f"{total_energy:.1f} kWh", sub="Seit März 2026", color="#4ade80"), unsafe_allow_html=True)
-    with m3: st.markdown(card("⏱ Ø Ladedauer", f"{avg_dur:.0f} min", sub="Seit März 2026"), unsafe_allow_html=True)
-    with m4: st.markdown(card("📊 Ø pro Vorgang", f"{total_energy/len(sessions):.1f} kWh", sub="Seit März 2026"), unsafe_allow_html=True)
+    with m1: st.markdown(card("Ladevorgänge", str(len(sessions)), sub="Seit März 2026"), unsafe_allow_html=True)
+    with m2: st.markdown(card("Gesamt geladen", f"{total_energy:.1f} kWh", sub="Seit März 2026"), unsafe_allow_html=True)
+    with m3: st.markdown(card("Ø Ladedauer", f"{avg_dur:.0f} min", sub="Seit März 2026"), unsafe_allow_html=True)
+    with m4: st.markdown(card("Ø pro Vorgang", f"{total_energy/len(sessions):.1f} kWh", sub="Seit März 2026"), unsafe_allow_html=True)
 
     if len(sessions) >= 2:
         chart_data = pd.DataFrame([
@@ -414,39 +397,33 @@ if sessions:
             fig2.add_trace(go.Bar(
                 x=chart_day["Datum"], y=chart_day["kWh"],
                 name="Geladen (kWh)",
-                marker=dict(color="#00cc88", opacity=0.85),
+                marker=dict(color=ui.C_PRIMARY, opacity=0.9),
                 text=chart_day["kWh"].apply(lambda v: f"{v:.1f}"),
-                textposition="outside", textfont=dict(color="#9ca3af", size=10),
+                textposition="outside", textfont=dict(color=ui.FAINT, size=10),
             ), secondary_y=False)
             fig2.add_trace(go.Scatter(
                 x=chart_day["Datum"], y=chart_day["Kosten"],
                 name="Kosten (€)",
                 mode="lines+markers+text",
-                line=dict(color="#ffaa00", width=2),
-                marker=dict(size=7, color="#ffaa00"),
+                line=dict(color=ACCENT, width=1.5),
+                marker=dict(size=5, color=ACCENT),
                 text=chart_day["Kosten"].apply(lambda v: f"{v:.2f}€"),
                 textposition="top center",
-                textfont=dict(color="#ffaa00", size=10),
+                textfont=dict(color=ACCENT, size=10),
                 hovertemplate="%{y:.2f} €<extra>Kosten</extra>",
             ), secondary_y=True)
+            ui.style_chart(fig2, height=280)
             fig2.update_layout(
-                height=280, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(t=16, b=0), font=dict(color="#9ca3af", size=11),
                 hovermode="x unified",
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1,
-                            bgcolor="rgba(14,21,32,0.8)", bordercolor="rgba(255,255,255,0.07)", borderwidth=1),
                 xaxis=dict(
                     type="category",
                     categoryorder="array",
                     categoryarray=chart_day["Datum"].tolist(),
-                    showgrid=False
                 ),
                 barmode="group",
             )
-            fig2.update_yaxes(title_text="kWh", gridcolor="rgba(255,255,255,0.05)",
-                              zeroline=False, secondary_y=False)
-            fig2.update_yaxes(title_text="€", gridcolor="rgba(255,255,255,0.03)",
-                              zeroline=False, secondary_y=True)
+            fig2.update_yaxes(title_text="kWh", secondary_y=False)
+            fig2.update_yaxes(title_text="€", gridcolor="rgba(0,0,0,0)", secondary_y=True)
             st.plotly_chart(fig2, use_container_width=True)
 
         # ── Charging Type Distribution ────────────────────────────────────────
@@ -457,20 +434,20 @@ if sessions:
             dist = type_counts["Typ"].value_counts()
             fig3 = go.Figure(go.Pie(
                 labels=dist.index, values=dist.values,
-                hole=0.45,
-                marker=dict(colors=["#00cc88", "#3b82f6", "#ffaa00"]),
+                hole=0.72,
+                marker=dict(colors=[ui.C_PRIMARY, ACCENT, ui.C_MUTED],
+                            line=dict(color="#0B0B0C", width=2)),
                 textinfo="label+percent",
+                textfont=dict(color="#9A9A9F", size=11),
                 hovertemplate="<b>%{label}</b><br>%{value} Ladevorgänge<extra></extra>"
             ))
+            ui.style_chart(fig3, height=260)
             fig3.update_layout(
-                height=260, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(t=0, b=0, l=0, r=0),
-                legend=dict(orientation="h", yanchor="bottom", y=-0.1, xanchor="center", x=0.5,
-                            font=dict(color="#9ca3af", size=11)),
+                margin=dict(t=8, b=8, l=0, r=0), showlegend=False,
             )
             st.plotly_chart(fig3, use_container_width=True)
 else:
     st.info("Noch keine abgeschlossenen Ladevorgänge erkannt.")
 
 
-st.caption(f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · Auto-Refresh alle 5 min · Akku: {BATTERY_KWH} kWh")
+st.caption(f"{datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · Auto-Refresh alle 5 min · Akku: {BATTERY_KWH} kWh")

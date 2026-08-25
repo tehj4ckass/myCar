@@ -11,18 +11,14 @@ mosquitto/log/
 # ── Polestar auth tokens ───────────────────────────────────────────────────────
 polestar/state/
 
-# ── carconnectivity (deprecated – contained auth tokens) ───────────────────────
-carconnectivity/carconnectivity.json
-carconnectivity/id3_data*.db
-
 # ── Python cache ───────────────────────────────────────────────────────────────
 __pycache__/
 **/__pycache__/
 *.pyc
 *.pyo
+.pytest_cache/
 
 # ── Scratch / temp ─────────────────────────────────────────────────────────────
 dashboard/scratch/
 *.log
-database/*.db
 database/*.db.*

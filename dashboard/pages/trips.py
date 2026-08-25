@@ -8,7 +8,7 @@ from streamlit_autorefresh import st_autorefresh
 
 from db import get_conn, latest
 import ui
-from ui import BLUE, GRAY, GREEN, ORANGE, RED, card, format_month, section, val
+from ui import ACCENT, card, format_month, section
 
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
 # Polestar 2 Long Range Single Motor (MY2027): 82 kWh brutto, 79 kWh netto (nutzbar)
@@ -70,10 +70,7 @@ def gps_track(hours: int = 24) -> pd.DataFrame:
 # ── Header ────────────────────────────────────────────────────────────────────
 h1, h2 = st.columns([9, 1])
 with h1:
-    st.markdown(
-        '<h1 style="font-size:1.6rem;font-weight:700;color:#f1f5f9;padding:4px 0 16px 0;">🛣️ Fahrleistung</h1>',
-        unsafe_allow_html=True,
-    )
+    ui.page_header("Fahrleistung")
 with h2:
     st.write("")
     if st.button("↺"):
@@ -92,15 +89,15 @@ consumption_sc,_ = latest("drives/primary/consumption_since_charge")
 km_stats         = monthly_km()
 
 state_banners = {
-    "parked":   ("🅿️ Fahrzeug geparkt", "info"),
-    "charging": ("⚡ Fahrzeug lädt", "info"),
-    "driving":  ("🚗 Fahrzeug unterwegs", "info"),
+    "parked":   ("Fahrzeug geparkt", False),
+    "charging": ("Fahrzeug lädt", True),
+    "driving":  ("Fahrzeug unterwegs", True),
 }
-msg, kind = state_banners.get(vehicle_state or "", (f"○ Status: {vehicle_state or 'unbekannt'}", "info"))
+msg, accent = state_banners.get(vehicle_state or "", (f"Status: {vehicle_state or 'unbekannt'}", False))
 _speed = ui.to_float(speed)
 if vehicle_state == "driving" and _speed:
     msg += f" · {_speed:.0f} km/h"
-getattr(st, kind)(msg)
+ui.banner(msg, accent=accent)
 
 # ── Quick Stats ───────────────────────────────────────────────────────────────
 section("Übersicht")
@@ -113,17 +110,17 @@ avg_km         = sum(s["km"] for s in full_months) / len(full_months) if full_mo
 q1, q2, q3 = st.columns(3)
 with q1:
     odo_val = f"{float(odometer):,.0f} km".replace(",", ".") if odometer else "—"
-    st.markdown(card("📏 Kilometerstand", odo_val, sub="Gesamte Lebenszeit"), unsafe_allow_html=True)
+    st.markdown(card("Kilometerstand", odo_val, sub="Gesamte Lebenszeit"), unsafe_allow_html=True)
 with q2:
     st.markdown(
-        card("🗓️ Diesen Monat", f"{km_this_month:.0f} km" if km_this_month else "—",
-             sub=format_month(this_month_key), color="#3b82f6"),
+        card("Diesen Monat", f"{km_this_month:.0f} km" if km_this_month else "—",
+             sub=format_month(this_month_key)),
         unsafe_allow_html=True,
     )
 with q3:
     st.markdown(
-        card("📊 Ø pro Monat", f"{avg_km:.0f} km" if avg_km else "—",
-             sub="Verfügbare Monate", color="#4ade80"),
+        card("Ø pro Monat", f"{avg_km:.0f} km" if avg_km else "—",
+             sub="Verfügbare Monate"),
         unsafe_allow_html=True,
     )
 
@@ -134,18 +131,18 @@ b1, b2, b3, b4 = st.columns(4)
 _tm, _ta = ui.to_float(trip_manual), ui.to_float(trip_auto)
 _c, _csc = ui.to_float(consumption), ui.to_float(consumption_sc)
 with b1:
-    st.markdown(card("🧮 Tripzähler", f"{_tm:,.1f} km".replace(",", ".") if _tm is not None else "—",
+    st.markdown(card("Tripzähler", f"{_tm:,.1f} km".replace(",", ".") if _tm is not None else "—",
                      sub="Manuell (TM)"), unsafe_allow_html=True)
 with b2:
-    st.markdown(card("🧮 Tripzähler Auto", f"{_ta:,.1f} km".replace(",", ".") if _ta is not None else "—",
+    st.markdown(card("Tripzähler Auto", f"{_ta:,.1f} km".replace(",", ".") if _ta is not None else "—",
                      sub="Automatik (TA)"), unsafe_allow_html=True)
 with b3:
-    st.markdown(card("⚡ Ø Verbrauch", f"{_c:.1f}" if _c is not None else "—",
-                     sub="kWh/100km lt. Bordcomputer", color=BLUE),
+    st.markdown(card("Ø Verbrauch", f"{_c:.1f}" if _c is not None else "—",
+                     sub="kWh/100km lt. Bordcomputer"),
                 unsafe_allow_html=True)
 with b4:
-    st.markdown(card("⚡ Seit Ladung", f"{_csc:.1f}" if _csc is not None else "—",
-                     sub="kWh/100km seit letzter Ladung", color=GREEN),
+    st.markdown(card("Seit Ladung", f"{_csc:.1f}" if _csc is not None else "—",
+                     sub="kWh/100km seit letzter Ladung"),
                 unsafe_allow_html=True)
 
 # ── Monthly distance chart ────────────────────────────────────────────────────
@@ -157,17 +154,14 @@ if full_months:
 
     fig = go.Figure(go.Bar(
         x=df["Monat"], y=df["km"],
-        marker=dict(color="#4488ff", opacity=0.85, line=dict(color="#0e1520", width=1.5)),
+        marker=dict(color=ui.C_PRIMARY, opacity=0.9),
         text=df["km"].apply(lambda v: f"{v:.0f}"),
-        textposition="outside", textfont=dict(color="#4488ff", size=11),
+        textposition="outside", textfont=dict(color=ui.FAINT, size=11),
         hovertemplate="<b>%{x}</b><br>%{y:.0f} km<extra></extra>",
     ))
-    fig.update_layout(
-        height=320, paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(t=16, b=0), font=dict(color="#9ca3af", size=11),
-        xaxis=dict(type="category", showgrid=False),
-        yaxis=dict(title="km", gridcolor="rgba(255,255,255,0.05)", zeroline=False),
-    )
+    ui.style_chart(fig, height=320)
+    fig.update_xaxes(type="category")
+    fig.update_yaxes(title_text="km")
     st.plotly_chart(fig, use_container_width=True)
 else:
     st.info("Noch keine Kilometerdaten vorhanden. Sobald sich der Kilometerstand ändert, erscheint hier die monatliche Fahrleistung.")
@@ -188,13 +182,13 @@ if cur_lat is not None and cur_lon is not None:
     if not track.empty:
         st.caption(f"Track der letzten 24 h · {len(track)} GPS-Punkte · "
                    f"letzte Position: {lat_ts or '—'} UTC")
-        st.map(track[["latitude", "longitude"]], size=8, color="#4488ff")
+        st.map(track[["latitude", "longitude"]], size=8, color=ACCENT)
     else:
         st.caption(f"Letzte bekannte Position ({lat_ts or '—'} UTC)")
         st.map(pd.DataFrame({"latitude": [cur_lat], "longitude": [cur_lon]}),
-               size=12, color="#4488ff")
+               size=12, color=ACCENT)
 else:
     st.info("Noch keine GPS-Position empfangen. Sobald der Polestar-Connector "
             "Standortdaten liefert, erscheint hier die Karte.")
 
-st.caption(f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · Auto-Refresh alle 5 min")
+st.caption(f"{datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · Auto-Refresh alle 5 min")

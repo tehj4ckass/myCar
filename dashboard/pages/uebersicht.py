@@ -10,7 +10,7 @@ from streamlit_autorefresh import st_autorefresh
 
 from db import get_conn, latest
 import ui
-from ui import BLUE, GRAY, GREEN, ORANGE, RED, card, format_month, gauge_card, section, val
+from ui import ACCENT, FAINT, GRAY, RED, TEXT, card, format_month, gauge_card, section, val
 
 VIN         = os.environ.get("VIN", "YOUR_VIN_HERE")
 # Polestar 2 Long Range Single Motor (MY2027): 82 kWh brutto, 79 kWh netto.
@@ -236,7 +236,7 @@ lock_state,   _ = latest("exterior/lock")                # locked | unlocked
 
 # ── API status ────────────────────────────────────────────────────────────────
 def _api_status(api_status: str | None, api_status_ts: str | None, last_data_ts: str | None):
-    """Returns (dot, label) from actual connector status + data freshness."""
+    """Returns (dot_color, label) from actual connector status + data freshness."""
     now = datetime.now(timezone.utc)
     def parse(ts):
         if not ts:
@@ -256,22 +256,22 @@ def _api_status(api_status: str | None, api_status_ts: str | None, last_data_ts:
 
     # No data at all yet
     if data_age is None:
-        return "⚫", "Keine Daten"
+        return "#3A3A3E", "Keine Daten"
 
     # We have a recent status report from the connector
     if status_age is not None and status_age < 30:
         if api_status == "ok":
-            return "🟢", "OK"
+            return FAINT, "OK"
         elif api_status:
             detail = api_status  # e.g. "HTTP 500", "Auth-Fehler"
-            return "🔴", f"Keine Verbindung ({detail})"
+            return RED, f"Keine Verbindung ({detail})"
 
     # Fallback: derive from data age alone
     if data_age < 30:
-        return "🟢", "OK"
+        return FAINT, "OK"
     if data_age < 240:
-        return "🟡", "Verzögert"
-    return "🔴", "Keine Verbindung"
+        return ACCENT, "Verzögert"
+    return RED, "Keine Verbindung"
 
 api_dot, api_label = _api_status(api_status, api_status_ts, last_data_ts)
 
@@ -300,29 +300,30 @@ is_charging = (charge_state or "").strip().lower() in _ACTIVE_CHARGE_STATES
 # injection via a crafted MQTT message.
 vehicle_label = html.escape(name) if name else "Polestar 2"
 if is_charging:
-    pill = '<span class="status-pill pill-orange">⚡ Lädt</span>'
+    pill = '<span class="status-pill pill-accent">● Lädt</span>'
 elif is_online:
-    pill = '<span class="status-pill pill-green">● Online</span>'
+    pill = '<span class="status-pill pill-quiet">● Online</span>'
 else:
-    pill = '<span class="status-pill pill-gray">○ Offline</span>'
+    pill = '<span class="status-pill pill-dim">○ Offline</span>'
 
 last_ok_str = last_data_ts[:19].replace("T", " ") if last_data_ts else "—"
 
 h_title, h_status = st.columns([3, 2], vertical_alignment="center")
 with h_title:
     st.markdown(
-        f'<div style="display:flex;align-items:center;gap:12px;">'
-        f'<span style="font-size:1.6rem;font-weight:700;color:#f1f5f9;">⚡ {vehicle_label}</span>'
+        f'<div style="display:flex;align-items:baseline;gap:16px;">'
+        f'<span style="font-size:1.4rem;font-weight:400;color:{TEXT};">{vehicle_label}</span>'
         f'{pill}</div>',
         unsafe_allow_html=True,
     )
 with h_status:
     st.markdown(
-        f'<div style="text-align:right;line-height:1.7;">'
-        f'<span style="font-size:0.72rem;color:#64748b;">Letzter Abruf&ensp;</span>'
-        f'<span style="font-size:0.8rem;color:#94a3b8;">{last_ok_str}</span><br>'
-        f'{api_dot}&ensp;<span style="font-size:0.78rem;color:#94a3b8;">API</span>'
-        f'&ensp;<span style="font-size:0.78rem;color:#e2e8f0;font-weight:500;">{api_label}</span>'
+        f'<div style="text-align:right;line-height:1.8;">'
+        f'<span style="font-size:0.68rem;color:{FAINT};letter-spacing:0.1em;text-transform:uppercase;">Letzter Abruf&ensp;</span>'
+        f'<span style="font-size:0.78rem;color:{GRAY};font-variant-numeric:tabular-nums;">{last_ok_str}</span><br>'
+        f'<span style="color:{api_dot};font-size:0.6rem;">●</span>'
+        f'&ensp;<span style="font-size:0.68rem;color:{FAINT};letter-spacing:0.1em;text-transform:uppercase;">API</span>'
+        f'&ensp;<span style="font-size:0.78rem;color:{GRAY};">{api_label}</span>'
         f'</div>',
         unsafe_allow_html=True,
     )
@@ -334,19 +335,19 @@ c_gauge, c_range, c_odo, c_state = st.columns([1.6, 1, 1, 1])
 with c_gauge:
     # Range steht schon als eigene Karte daneben — hier die absolute Energie
     kwh_sub = f"≈ {lvl / 100 * BATTERY_KWH:.0f} von {BATTERY_KWH} kWh" if batt_level else ""
-    st.markdown(gauge_card("🔋 Akkustand", lvl, sub=kwh_sub), unsafe_allow_html=True)
+    st.markdown(gauge_card("Akkustand", lvl, sub=kwh_sub, charging=is_charging),
+                unsafe_allow_html=True)
 
 with c_range:
     st.markdown(
-        card("🛣️ Reichweite",
-             val(batt_range, lambda v: f"{float(v):.0f} km"),
-             color="#3b82f6"),
+        card("Reichweite",
+             val(batt_range, lambda v: f"{float(v):.0f} km")),
         unsafe_allow_html=True,
     )
 
 with c_odo:
     st.markdown(
-        card("📏 Kilometerstand",
+        card("Kilometerstand",
              val(odometer, lambda v: f"{float(v):,.0f} km".replace(",", ".")),
              sub="Gesamte Lebenszeit"),
         unsafe_allow_html=True,
@@ -354,15 +355,15 @@ with c_odo:
 
 with c_state:
     state_map = {
-        "parked":       ("🅿️ Geparkt",    GRAY),
-        "driving":      ("🚗 Unterwegs",  GREEN),
-        "charging":     ("⚡ Lädt",        ORANGE),
-        "ignition_on":  ("🔑 Zündung an", BLUE),
+        "parked":       ("Geparkt",    GRAY),
+        "driving":      ("Unterwegs",  TEXT),
+        "charging":     ("Lädt",       ACCENT),
+        "ignition_on":  ("Zündung an", TEXT),
     }
-    s_val, s_col = state_map.get(vehicle_state or "", (f"○ {html.escape(vehicle_state) if vehicle_state else '—'}", GRAY))
-    lock_sub = {"locked": "🔒 Verriegelt", "unlocked": "🔓 Nicht verriegelt"}.get(
+    s_val, s_col = state_map.get(vehicle_state or "", (html.escape(vehicle_state) if vehicle_state else "—", GRAY))
+    lock_sub = {"locked": "Verriegelt", "unlocked": "Nicht verriegelt"}.get(
         (lock_state or "").lower(), "")
-    st.markdown(card("🚦 Status", s_val, sub=lock_sub, color=s_col), unsafe_allow_html=True)
+    st.markdown(card("Status", s_val, sub=lock_sub, color=s_col), unsafe_allow_html=True)
 
 st.write("")
 
@@ -371,9 +372,9 @@ section("Aktuell")
 
 c_chg, c_temp, c_clim = st.columns([2, 1, 1])
 
-_CHARGE_LABELS = {"charging": "⚡ Lädt", "off": "Inaktiv", "invalid": "—"}
-_CONNECTOR_LABELS = {"connected": "🔌 Angesteckt", "disconnected": "Nicht angesteckt",
-                     "fault": "⚠️ Stecker-Fehler"}
+_CHARGE_LABELS = {"charging": "Lädt", "off": "Inaktiv", "invalid": "—"}
+_CONNECTOR_LABELS = {"connected": "Angesteckt", "disconnected": "Nicht angesteckt",
+                     "fault": "Stecker-Fehler"}
 
 with c_chg:
     pwr     = val(charge_power, lambda v: f"{float(v):.1f} kW")
@@ -390,34 +391,33 @@ with c_chg:
             mins_left = int((done_dt - datetime.now(timezone.utc)).total_seconds() / 60)
             if mins_left > 0:
                 label = f"{mins_left//60}h {mins_left%60}min" if mins_left >= 60 else f"{mins_left} min"
-                chg_sub += f" · ⏱ fertig in {label}"
+                chg_sub += f" · fertig in {label}"
         except Exception:
             pass
-    chg_color = ORANGE if is_charging else GRAY
-    st.markdown(card("⚡ Laden", f"{cs} · {pwr}", sub=chg_sub, color=chg_color), unsafe_allow_html=True)
+    chg_color = ACCENT if is_charging else GRAY
+    st.markdown(card("Laden", f"{cs} · {pwr}", sub=chg_sub, color=chg_color), unsafe_allow_html=True)
 
 with c_temp:
     _t = ui.to_float(out_temp)
     st.markdown(
-        card("🌡️ Außentemperatur",
+        card("Außentemperatur",
              f"{_t:.1f} °C" if _t is not None else "—",
-             sub="Vom Fahrzeug gemeldet",
-             color=BLUE if _t is not None and _t < 5 else "#f1f5f9"),
+             sub="Vom Fahrzeug gemeldet"),
         unsafe_allow_html=True,
     )
 
 with c_clim:
     _CLIMATE_SHORT = {
-        "idle": ("Aus", GRAY), "active": ("Aktiv", GREEN),
-        "active_with_precleaning": ("Aktiv", GREEN),
-        "precleaning_only": ("Vorreinigung", BLUE),
-        "heater_active": ("Heizung", ORANGE),
-        "start_attempt": ("Startet …", BLUE),
-        "start_after_delay": ("Start verzögert", BLUE),
+        "idle": ("Aus", GRAY), "active": ("Aktiv", TEXT),
+        "active_with_precleaning": ("Aktiv", TEXT),
+        "precleaning_only": ("Vorreinigung", TEXT),
+        "heater_active": ("Heizung", ACCENT),
+        "start_attempt": ("Startet …", TEXT),
+        "start_after_delay": ("Start verzögert", TEXT),
         "external_power_only": ("Nur Netzstrom", GRAY),
     }
-    cl_lbl, cl_col = _CLIMATE_SHORT.get((climate_st or "").lower(), ("—", "#f1f5f9"))
-    st.markdown(card("❄️ Klimatisierung", cl_lbl, color=cl_col), unsafe_allow_html=True)
+    cl_lbl, cl_col = _CLIMATE_SHORT.get((climate_st or "").lower(), ("—", TEXT))
+    st.markdown(card("Klimatisierung", cl_lbl, color=cl_col), unsafe_allow_html=True)
 
 st.write("")
 
@@ -437,38 +437,36 @@ if stats:
 
             with c1:
                 st.markdown(
-                    card("🛣️ Gefahren",
+                    card("Gefahren",
                          f"{int(s['km']):,} km".replace(",", ".") if s["km"] else "—",
                          sub="In diesem Monat"),
                     unsafe_allow_html=True,
                 )
             with c2:
                 st.markdown(
-                    card("💶 Ladekosten",
+                    card("Ladekosten",
                          f"{s['cost']:.2f} €" if s["cost"] else "—",
-                         sub=f"{s['energy_kwh']:.1f} kWh geladen" if s["energy_kwh"] else "",
-                         color="#ffaa00" if s["cost"] else "#f1f5f9"),
+                         sub=f"{s['energy_kwh']:.1f} kWh geladen" if s["energy_kwh"] else ""),
                     unsafe_allow_html=True,
                 )
             with c3:
                 sub_v = f"~{s['energy_kwh']:.1f} kWh / {int(s['km']):,} km".replace(",", ".") \
                         if s["energy_kwh"] and s["km"] else ""
                 st.markdown(
-                    card("⚡ Ø Verbrauch",
+                    card("Ø Verbrauch",
                          f"{s['consumption']:.1f} kWh/100km" if s["consumption"] else "—",
-                         sub=sub_v or "Geschätzt aus Ladung",
-                         color="#3b82f6" if s["consumption"] else "#f1f5f9"),
+                         sub=sub_v or "Geschätzt aus Ladung"),
                     unsafe_allow_html=True,
                 )
             with c4:
                 soh_color = (
-                    "#4ade80" if (s["soh"] or 0) > 90
-                    else "#ffaa00" if (s["soh"] or 0) > 80
-                    else "#ef4444" if s["soh"]
-                    else "#9ca3af"
+                    TEXT if (s["soh"] or 0) > 90
+                    else ACCENT if (s["soh"] or 0) > 80
+                    else RED if s["soh"]
+                    else GRAY
                 )
                 st.markdown(
-                    card("🏥 Batterie-SoH",
+                    card("Batterie-SoH",
                          f"{s['soh']:.1f} %" if s["soh"] else "—",
                          sub="Zu wenig Ladedaten" if not s["soh"] else "",
                          color=soh_color),
@@ -495,7 +493,7 @@ else:
     soh_df = soh_df.sort_values("t").reset_index(drop=True)
 
     temp_corr = st.toggle(
-        "🌡️ Temperaturkorrektur (Referenz 25 °C)", value=True,
+        "Temperaturkorrektur (Referenz 25 °C)", value=True,
         help="Kalte Akkus liefern vorübergehend weniger nutzbare Kapazität, ohne "
              "degradiert zu sein. Die Korrektur rechnet jede Messung auf 25 °C "
              f"Zelltemperatur um (≈ {TEMP_COEFF * 100:.1f} % pro °C).",
@@ -522,9 +520,9 @@ else:
 
     c_soh, c_rate, c_prog = st.columns(3)
     with c_soh:
-        soh_col = "#4ade80" if soh_now > 90 else "#ffaa00" if soh_now > 80 else "#ef4444"
+        soh_col = TEXT if soh_now > 90 else ACCENT if soh_now > 80 else RED
         st.markdown(
-            card("🏥 Aktueller SoH (Trend)", f"{soh_now:.1f} %",
+            card("Aktueller SoH (Trend)", f"{soh_now:.1f} %",
                  sub=f"aus {len(soh_df)} Ladevorgängen · ±{sigma:.1f} % Streuung",
                  color=soh_col),
             unsafe_allow_html=True,
@@ -532,43 +530,41 @@ else:
     with c_rate:
         if slope_yr >= 0:
             rate_val, rate_sub, rate_col = (
-                "≈ 0 % / Jahr", "Kein messbarer Abbau im Zeitraum", "#4ade80")
+                "≈ 0 % / Jahr", "Kein messbarer Abbau im Zeitraum", TEXT)
         else:
             rate_val = f"{slope_yr:.1f} % / Jahr"
             rate_sub = f"{slope_yr / 12:.2f} % pro Monat (lineare Regression)"
-            rate_col = "#4ade80" if slope_yr > -1.5 else "#ffaa00" if slope_yr > -3 else "#ef4444"
-        st.markdown(card("📉 Degradation", rate_val, sub=rate_sub, color=rate_col),
+            rate_col = TEXT if slope_yr > -1.5 else ACCENT if slope_yr > -3 else RED
+        st.markdown(card("Degradation", rate_val, sub=rate_sub, color=rate_col),
                     unsafe_allow_html=True)
     with c_prog:
         d80 = threshold_crossing(80)
         if not reliable:
-            p_val, p_sub, p_col = "—", "Zu wenig Daten für Prognose", "#9ca3af"
+            p_val, p_sub, p_col = "—", "Zu wenig Daten für Prognose", GRAY
         elif soh_now <= 80:
-            p_val, p_sub, p_col = "unterschritten", "SoH liegt bereits unter 80 %", "#ef4444"
+            p_val, p_sub, p_col = "unterschritten", "SoH liegt bereits unter 80 %", RED
         elif d80 is None:
-            p_val, p_sub, p_col = "—", "Kein Abwärtstrend messbar", "#4ade80"
+            p_val, p_sub, p_col = "—", "Kein Abwärtstrend messbar", TEXT
         else:
             yrs = (d80 - now_utc).days / 365.25
             if yrs < 30:
                 p_val, p_sub = f"~ {yrs:.1f} Jahre", f"80 % Garantie-Schwelle ca. {d80.strftime('%m/%Y')}"
             else:
                 p_val, p_sub = "> 30 Jahre", "80 % praktisch nicht erreichbar"
-            p_col = "#3b82f6"
-        st.markdown(card("🔮 Prognose 80 %", p_val, sub=p_sub, color=p_col),
+            p_col = TEXT
+        st.markdown(card("Prognose 80 %", p_val, sub=p_sub, color=p_col),
                     unsafe_allow_html=True)
 
     st.write("")
 
     fig_soh = go.Figure()
 
-    for thr, lbl, col in ((100, "Neuzustand", "#4ade80"),
-                          (90,  "90 %",       "#a3e635"),
-                          (80,  "Garantie 80 %",       "#ffaa00"),
-                          (70,  "Lebensdauerende 70 %", "#ef4444")):
+    for thr, lbl in ((100, "Neuzustand"), (90, "90 %"),
+                     (80, "Garantie 80 %"), (70, "Lebensdauerende 70 %")):
         fig_soh.add_hline(
-            y=thr, line=dict(color=col, width=1, dash="dot"), opacity=0.35,
+            y=thr, line=dict(color=ui.C_DIM, width=1, dash="dot"), opacity=0.9,
             annotation_text=lbl, annotation_position="top right",
-            annotation_font=dict(size=10, color=col),
+            annotation_font=dict(size=10, color=ui.FAINT),
         )
 
     # Trend line + ±1σ band, projected 120 days beyond the last sample
@@ -578,12 +574,12 @@ else:
     fig_soh.add_trace(go.Scatter(
         x=list(fit_t) + list(fit_t[::-1]),
         y=list(fit_y + sigma) + list((fit_y - sigma)[::-1]),
-        fill="toself", fillcolor="rgba(59,130,246,0.09)",
+        fill="toself", fillcolor="rgba(213,164,88,0.07)",
         line=dict(width=0), hoverinfo="skip", showlegend=False,
     ))
     fig_soh.add_trace(go.Scatter(
         x=fit_t, y=fit_y, mode="lines", name="Trend (±1σ)",
-        line=dict(color="#3b82f6", width=2, dash="dash"),
+        line=dict(color=ACCENT, width=1.5, dash="dash"),
         hovertemplate="%{x|%d.%m.%Y}<br>Trend: %{y:.1f}%<extra></extra>",
     ))
 
@@ -591,8 +587,8 @@ else:
     m_t   = pd.to_datetime([f"{m}-15" for m in m_avg.index], utc=True)
     fig_soh.add_trace(go.Scatter(
         x=m_t, y=m_avg.values, mode="lines+markers", name="Monatsmittel",
-        line=dict(color="#00cc88", width=2),
-        marker=dict(size=9, symbol="diamond"),
+        line=dict(color=ui.C_PRIMARY, width=1.5),
+        marker=dict(size=7, symbol="diamond"),
         hovertemplate="%{x|%m/%Y}<br>Ø SoH: %{y:.1f}%<extra></extra>",
     ))
 
@@ -603,23 +599,14 @@ else:
     )
     fig_soh.add_trace(go.Scatter(
         x=soh_df["t"], y=soh_df["soh"], mode="markers", name="Einzelmessung",
-        marker=dict(size=9, color="#93c5fd", opacity=0.85,
-                    line=dict(color="#0e1520", width=1)),
+        marker=dict(size=7, color=ui.C_MUTED, opacity=0.8),
         customdata=hover_extra,
         hovertemplate="%{x|%d.%m.%Y}<br>SoH: %{y:.1f}%<br>%{customdata}<extra></extra>",
     ))
 
     y_min = min(68.0, float(soh_df["soh"].min()) - 3)
-    fig_soh.update_layout(
-        height=380,
-        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-        margin=dict(t=20, b=10, l=10, r=10),
-        font=dict(color="#9ca3af", size=11),
-        legend=dict(orientation="h", y=1.1, x=0, bgcolor="rgba(0,0,0,0)"),
-        xaxis=dict(gridcolor="rgba(255,255,255,0.05)", zeroline=False),
-        yaxis=dict(title="SoH (%)", range=[y_min, 104],
-                   gridcolor="rgba(255,255,255,0.05)", zeroline=False),
-    )
+    ui.style_chart(fig_soh, height=380)
+    fig_soh.update_yaxes(title_text="SoH (%)", range=[y_min, 104])
     st.plotly_chart(fig_soh, use_container_width=True)
 
     if not reliable:
@@ -650,7 +637,7 @@ else:
                     f"**{thr} % SoH**: voraussichtlich in ca. {yrs:.1f} Jahren "
                     f"({d.strftime('%m/%Y')})"
                 )
-        st.markdown("🔮 **Prognose** (lineare Extrapolation): " + " · ".join(prog_lines))
+        st.markdown("**Prognose** (lineare Extrapolation): " + " · ".join(prog_lines))
 
 
 # ── Footer ────────────────────────────────────────────────────────────────────
@@ -660,6 +647,6 @@ except Exception:
     count = 0
 
 st.caption(
-    f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · "
+    f"{datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · "
     f"Auto-Refresh alle 5 min · {count:,} Datenpunkte"
 )

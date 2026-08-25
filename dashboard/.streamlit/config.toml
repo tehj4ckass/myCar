@@ -1,0 +1,8 @@
+# Native Streamlit theme — keeps built-in widgets (toggle, progress, focus
+# rings, dataframes, st.map) consistent with the design system in ui.py.
+[theme]
+base = "dark"
+primaryColor = "#D5A458"
+backgroundColor = "#0B0B0C"
+secondaryBackgroundColor = "#111112"
+textColor = "#F2F2F2"

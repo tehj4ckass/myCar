@@ -12,7 +12,7 @@ from streamlit_autorefresh import st_autorefresh
 
 from db import latest
 import ui
-from ui import BLUE, GRAY, GREEN, ORANGE, RED, card, chip, chip_card, section, to_float
+from ui import ACCENT, GRAY, RED, TEXT, card, chip, chip_card, section, to_float
 
 VIN = os.environ.get("VIN", "YOUR_VIN_HERE")
 
@@ -22,10 +22,7 @@ st_autorefresh(interval=300_000, key="fahrzeug_refresh")
 # ── Header ────────────────────────────────────────────────────────────────────
 h1, h2 = st.columns([9, 1])
 with h1:
-    st.markdown(
-        '<h1 style="font-size:1.6rem;font-weight:700;color:#f1f5f9;padding:4px 0 16px 0;">🚙 Fahrzeug</h1>',
-        unsafe_allow_html=True,
-    )
+    ui.page_header("Fahrzeug")
 with h2:
     st.write("")
     if st.button("↺"):
@@ -71,19 +68,19 @@ win_chips, wins_known, wins_closed = _open_chips("windows")
 c1, c2, c3 = st.columns([1, 2, 2])
 with c1:
     if lock == "locked":
-        st.markdown(card("🔒 Verriegelung", "Verriegelt", color=GREEN), unsafe_allow_html=True)
+        st.markdown(card("Verriegelung", "Verriegelt"), unsafe_allow_html=True)
     elif lock == "unlocked":
-        st.markdown(card("🔓 Verriegelung", "Offen", color=ORANGE), unsafe_allow_html=True)
+        st.markdown(card("Verriegelung", "Offen", color=ACCENT), unsafe_allow_html=True)
     else:
-        st.markdown(card("🔒 Verriegelung", "—", sub="Keine Daten"), unsafe_allow_html=True)
+        st.markdown(card("Verriegelung", "—", sub="Keine Daten"), unsafe_allow_html=True)
 with c2:
     sub = ("Alle geschlossen" if doors_known == 4 and doors_closed == 4
            else f"{doors_known - doors_closed} offen" if doors_known else "Keine Daten")
-    st.markdown(chip_card("🚪 Türen", door_chips, sub=sub), unsafe_allow_html=True)
+    st.markdown(chip_card("Türen", door_chips, sub=sub), unsafe_allow_html=True)
 with c3:
     sub = ("Alle geschlossen" if wins_known == 4 and wins_closed == 4
            else f"{wins_known - wins_closed} offen" if wins_known else "Keine Daten")
-    st.markdown(chip_card("🪟 Fenster", win_chips, sub=sub), unsafe_allow_html=True)
+    st.markdown(chip_card("Fenster", win_chips, sub=sub), unsafe_allow_html=True)
 
 st.write("")
 _PARTS = [("hood", "Fronthaube"), ("tailgate", "Heckklappe"),
@@ -99,16 +96,16 @@ connector = (L("charging/connector") or "").lower()
 _CONN_LABEL = {"connected": "verbunden", "disconnected": "getrennt", "fault": "Fehler"}
 if connector in _CONN_LABEL:
     part_chips.append(chip("Ladestecker", connector != "fault", _CONN_LABEL[connector]))
-st.markdown(chip_card("🚗 Klappen &amp; Anschlüsse", part_chips), unsafe_allow_html=True)
+st.markdown(chip_card("Klappen &amp; Anschlüsse", part_chips), unsafe_allow_html=True)
 
 # ── Reifendruck ───────────────────────────────────────────────────────────────
 section("Reifendruck")
 
 _TYRE_WARN = {
-    "no_warning":        (None, GREEN),
-    "low_pressure":      ("Druck niedrig", ORANGE),
+    "no_warning":        (None, TEXT),
+    "low_pressure":      ("Druck niedrig", ACCENT),
     "very_low_pressure": ("Druck sehr niedrig!", RED),
-    "high_pressure":     ("Druck zu hoch", ORANGE),
+    "high_pressure":     ("Druck zu hoch", ACCENT),
 }
 
 t_cols = st.columns(4)
@@ -119,9 +116,9 @@ for col, (key, label) in zip(t_cols, _CORNERS):
     bar_txt = f"{kpa / 100:.2f} bar" if kpa else "—"
     with col:
         st.markdown(
-            card(f"🛞 {label}", bar_txt,
+            card(label, bar_txt,
                  sub=warn_label or ("OK" if kpa else "Keine Daten"),
-                 color=warn_color if kpa else "#f1f5f9"),
+                 color=warn_color if kpa else TEXT),
             unsafe_allow_html=True,
         )
 
@@ -136,29 +133,29 @@ service  = (L("health/service_warning") or "").lower()
 g1, g2, g3 = st.columns(3)
 with g1:
     if days_srv is not None:
-        srv_col = GREEN if days_srv > 60 else ORANGE if days_srv > 14 else RED
+        srv_col = TEXT if days_srv > 60 else ACCENT if days_srv > 14 else RED
         sub = f"bzw. {ui.de_int(km_srv)} km" if km_srv else ""
-        st.markdown(card("🔧 Nächster Service", f"in {days_srv:.0f} Tagen",
+        st.markdown(card("Nächster Service", f"in {days_srv:.0f} Tagen",
                          sub=sub, color=srv_col), unsafe_allow_html=True)
     else:
-        st.markdown(card("🔧 Nächster Service", "—", sub="Keine Daten"), unsafe_allow_html=True)
+        st.markdown(card("Nächster Service", "—", sub="Keine Daten"), unsafe_allow_html=True)
 with g2:
     if batt12v == "no_warning":
-        st.markdown(card("🔋 12V-Batterie", "OK", color=GREEN), unsafe_allow_html=True)
+        st.markdown(card("12V-Batterie", "OK"), unsafe_allow_html=True)
     elif batt12v == "too_low":
-        st.markdown(card("🔋 12V-Batterie", "Spannung niedrig!", color=RED,
+        st.markdown(card("12V-Batterie", "Spannung niedrig!", color=RED,
                          sub="Longlived-Streams ggf. deaktivieren (POLESTAR_STREAMS)"),
                     unsafe_allow_html=True)
     else:
-        st.markdown(card("🔋 12V-Batterie", "—", sub="Keine Daten"), unsafe_allow_html=True)
+        st.markdown(card("12V-Batterie", "—", sub="Keine Daten"), unsafe_allow_html=True)
 with g3:
     if service == "no_warning":
-        st.markdown(card("🏥 Service-Warnung", "Keine", color=GREEN), unsafe_allow_html=True)
+        st.markdown(card("Service-Warnung", "Keine"), unsafe_allow_html=True)
     elif service:
-        st.markdown(card("🏥 Service-Warnung", service.replace("_", " ").title(),
-                         color=ORANGE), unsafe_allow_html=True)
+        st.markdown(card("Service-Warnung", service.replace("_", " ").title(),
+                         color=ACCENT), unsafe_allow_html=True)
     else:
-        st.markdown(card("🏥 Service-Warnung", "—", sub="Keine Daten"), unsafe_allow_html=True)
+        st.markdown(card("Service-Warnung", "—", sub="Keine Daten"), unsafe_allow_html=True)
 
 st.write("")
 _FLUIDS = [("brake_fluid_warning", "Bremsflüssigkeit"),
@@ -173,19 +170,19 @@ for key, label in _FLUIDS:
         fluid_chips.append(chip(label, False, w.replace("_", " ")))
     else:
         fluid_chips.append(chip(label, None, "—"))
-st.markdown(chip_card("🧪 Flüssigkeiten", fluid_chips), unsafe_allow_html=True)
+st.markdown(chip_card("Flüssigkeiten", fluid_chips), unsafe_allow_html=True)
 
 # ── Klimatisierung ────────────────────────────────────────────────────────────
 section("Klimatisierung")
 
 _CLIMATE_LABEL = {
     "idle":                    ("Aus", GRAY),
-    "active":                  ("Aktiv", GREEN),
-    "active_with_precleaning": ("Aktiv + Vorreinigung", GREEN),
-    "precleaning_only":        ("Vorreinigung", BLUE),
-    "heater_active":           ("Heizung aktiv", ORANGE),
-    "start_attempt":           ("Startet …", BLUE),
-    "start_after_delay":       ("Start verzögert", BLUE),
+    "active":                  ("Aktiv", TEXT),
+    "active_with_precleaning": ("Aktiv + Vorreinigung", TEXT),
+    "precleaning_only":        ("Vorreinigung", TEXT),
+    "heater_active":           ("Heizung aktiv", ACCENT),
+    "start_attempt":           ("Startet …", TEXT),
+    "start_after_delay":       ("Start verzögert", TEXT),
     "external_power_only":     ("Nur mit Netzstrom", GRAY),
 }
 climate = (L("climatization/state") or "").lower()
@@ -194,15 +191,14 @@ out_temp = to_float(L("outside_temperature"))
 
 k1, k2 = st.columns(2)
 with k1:
-    lbl, col = _CLIMATE_LABEL.get(climate, ("—", "#f1f5f9"))
+    lbl, col = _CLIMATE_LABEL.get(climate, ("—", TEXT))
     sub = f"Restzeit: {remaining:.0f} min" if remaining else ""
-    st.markdown(card("❄️ Vorklimatisierung", lbl, sub=sub, color=col), unsafe_allow_html=True)
+    st.markdown(card("Vorklimatisierung", lbl, sub=sub, color=col), unsafe_allow_html=True)
 with k2:
     st.markdown(
-        card("🌡️ Außentemperatur",
+        card("Außentemperatur",
              f"{out_temp:.1f} °C" if out_temp is not None else "—",
-             sub="Vom Fahrzeug gemeldet",
-             color=BLUE if out_temp is not None and out_temp < 5 else "#f1f5f9"),
+             sub="Vom Fahrzeug gemeldet"),
         unsafe_allow_html=True,
     )
 
@@ -224,25 +220,25 @@ _USAGE_LABEL = {
 v1, v2, v3 = st.columns(3)
 with v1:
     if conn_state == "reachable":
-        st.markdown(card("📡 Cloud-Verbindung", "Erreichbar", color=GREEN,
+        st.markdown(card("Cloud-Verbindung", "Erreichbar",
                          sub=f"{network or ''} {('· ' + signal) if signal else ''}".strip()),
                     unsafe_allow_html=True)
     elif conn_state:
-        st.markdown(card("📡 Cloud-Verbindung", conn_state.title(), color=ORANGE),
+        st.markdown(card("Cloud-Verbindung", conn_state.title(), color=ACCENT),
                     unsafe_allow_html=True)
     else:
-        st.markdown(card("📡 Cloud-Verbindung", "—", sub="Keine Daten"), unsafe_allow_html=True)
+        st.markdown(card("Cloud-Verbindung", "—", sub="Keine Daten"), unsafe_allow_html=True)
 with v2:
-    st.markdown(card("🎛️ Fahrzeugmodus", _USAGE_LABEL.get(usage, usage or "—")),
+    st.markdown(card("Fahrzeugmodus", _USAGE_LABEL.get(usage, usage or "—")),
                 unsafe_allow_html=True)
 with v3:
     age = ui.age_minutes(last_upd)  # payload of polestar/last_update is the ISO timestamp
     if age is not None:
         age_lbl = f"vor {age:.0f} min" if age >= 1 else "gerade eben"
-        st.markdown(card("🕐 Letztes Update", age_lbl,
+        st.markdown(card("Letztes Update", age_lbl,
                          sub=(last_upd or "")[:19].replace("T", " ")),
                     unsafe_allow_html=True)
     else:
-        st.markdown(card("🕐 Letztes Update", "—", sub="Keine Daten"), unsafe_allow_html=True)
+        st.markdown(card("Letztes Update", "—", sub="Keine Daten"), unsafe_allow_html=True)
 
-st.caption(f"🕐 {datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · Auto-Refresh alle 5 min")
+st.caption(f"{datetime.now().strftime('%d.%m.%Y %H:%M:%S')} · Auto-Refresh alle 5 min")
